@@ -33,13 +33,16 @@ UCD=\
 	/lib/ucd/WordBreakProperty.txt\
 	/lib/ucd/emoji-data.txt\
 
-$DATA:	$UCD
-	@{
-		eval `{grep '^[A-Z]' /$cputype/mkfile}
-		$CC $CFLAGS -o mkrunetype.$O mkrunetype.c
-		$LD $LDFLAGS -o $O.mkrunetype mkrunetype.$O
-		./$O.mkrunetype
-	}
+# Build the table generator for the host ($cputype), regardless of
+# $objtype, and run it to make the cpu-independent rune*data tables.
+# Don't use $LDFLAGS here: the target arch's link flags (e.g. riscv64's
+# -T 0x1000000000) are not valid for a host binary.
+hostO=`{sed -n 's/^O=//p' /$cputype/mkfile}
+
+$DATA:	$UCD mkrunetype.c
+	$hostO^c $CFLAGS -o mkrunetype.$hostO mkrunetype.c
+	$hostO^l -o $hostO.mkrunetype mkrunetype.$hostO
+	./$hostO.mkrunetype
 
 nuke:V:
 	rm -f $CLEANFILES $DATA [$OS].mkrunetype mkrunetype.[$OS]
