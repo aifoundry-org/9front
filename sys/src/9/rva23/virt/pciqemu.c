@@ -6,9 +6,7 @@
 #include "io.h"
 #include "../port/pci.h"
 
-#define MMIOBASE 0x40000000
-#define ECAMBASE 0x30000000
-#define ECAMSIZE 0x01000000
+#define ECAMSIZE 0x01000000	/* map at most 16 buses */
 
 typedef struct Intvec Intvec;
 
@@ -19,14 +17,19 @@ struct Intvec {
 };
 
 static uchar *ecam;
+static ulong ecamsize;
+static uvlong mmiobase, mmiosize;
 static Intvec vec[32];
 
 static void*
 cfgaddr(int tbdf, int rno)
 {
-	if(ecam == nil)
+	ulong off;
+
+	off = BUSBNO(tbdf)<<20 | BUSDNO(tbdf)<<15 | BUSFNO(tbdf)<<12;
+	if(ecam == nil || off >= ecamsize)
 		return nil;
-	return ecam + (BUSBNO(tbdf)<<20 | BUSDNO(tbdf)<<15 | BUSFNO(tbdf)<<12) + rno;
+	return ecam + off + rno;
 }
 
 int
@@ -161,20 +164,65 @@ pcicfginit(void)
 
 	pciintrinit();
 
+	/* size the BARs before assigning any: they must fit the window */
 	ioa = 0;
-	base = MMIOBASE;
+	base = mmiobase;
+	pcibusmap(pciroot, &base, &ioa, 0);
+	if(base - mmiobase > mmiosize)
+		panic("pci: BARs need %#llux bytes, window has %#llux",
+			base - mmiobase, mmiosize);
+	ioa = 0;
+	base = mmiobase;
 	pcibusmap(pciroot, &base, &ioa, 1);
 
 	if(getconf("*pcihinv"))
 		pcihinv(pciroot);
 }
 
-/* the fixed ECAM and MMIO windows are QEMU virt's */
+/*
+ * the 32-bit memory window (space 0x02000000) from ranges:
+ * <space pci.hi pci.lo cpu.hi cpu.lo size.hi size.lo>;
+ * bus and cpu addresses must agree
+ */
+static int
+mem32window(Dtbnode *n, uvlong *base, uvlong *size)
+{
+	uchar *p;
+
+	for(p = n->ranges; p+28 <= n->ranges+n->rangeslen; p += 28){
+		if((nhgetl(p) & 0x03000000) != 0x02000000)
+			continue;
+		if(nhgetv(p+4) != nhgetv(p+12) || nhgetv(p+20) == 0)
+			continue;
+		*base = nhgetv(p+12);
+		*size = nhgetv(p+20);
+		return 0;
+	}
+	return -1;
+}
+
+/*
+ * QEMU virt's host bridge; the INTx lines are virt's too
+ */
 void
 pciqemulink(void)
 {
-	if(!dtbsocmatch("riscv-virtio"))
+	Dtbnode *n;
+
+	n = dtbfind("pci-host-ecam-generic", 0);
+	if(n == nil || !n->ok)
 		return;
-	ecam = vmap(ECAMBASE, ECAMSIZE);
+	if(n->size < 1<<20)	/* 1MB of ECAM per bus */
+		panic("pci: %#llux: ecam size %#llux", n->base, n->size);
+	if(mem32window(n, &mmiobase, &mmiosize) < 0){
+		print("pci: %#llux: no usable 32-bit memory window\n", n->base);
+		return;
+	}
+	ecamsize = n->size;
+	if(n->size > ECAMSIZE)
+		ecamsize = ECAMSIZE;
+	ecam = vmap(n->base, ecamsize);
+	if(ecam == nil)
+		panic("pci: %#llux: can't map ecam", n->base);
 	pcicfginit();
 }
