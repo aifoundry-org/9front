@@ -494,8 +494,19 @@ i2clinkbuses(void)
 void
 i2ck3link(void)
 {
-	/* the bus table is the K3's; the K1 has the same block elsewhere */
-	if(dtbfind("spacemit,k3", 0xD4010800) == nil)
+	/*
+	 * The bus table is the K3's.  Gate on the root SoC first: the
+	 * K1 has the same controller block but a different bus set
+	 * (i2c7 etc.) and must not get this table.
+	 *
+	 * The K3 vendor DTs name the controller "spacemit,k1-i2c" (the
+	 * block's K1 origin); mainline names it "spacemit,k3-i2c".
+	 * Accept either at the i2c0 address.
+	 */
+	if(!dtbsocmatch("spacemit,k3"))
+		return;
+	if(dtbfind("spacemit,k1-i2c", 0xD4010800) == nil
+	&& dtbfind("spacemit,k3-i2c", 0xD4010800) == nil)
 		return;
 	i2clinkbuses();
 }
