@@ -1,7 +1,7 @@
 # 9maxion with the host's packet mailbox bootstrap and time sample in
-# the device tree, loaded at 0x100200000 in 5GiB of RAM: only its
-# GiB, the window, is used, and the tree, which qemu puts below 3GiB,
-# is mapped apart.  The page is in qemu's PCIe ECAM, which reads no
+# the device tree, loaded at 0x100200000 in 5GiB of RAM: the RAM
+# below the kernel is used too, and the tree, which qemu puts below
+# 3GiB, is mapped apart.  The page is in qemu's PCIe ECAM, which reads no
 # firmware, so the link stops at the attach check, which is awaited
 # before typing; ipconfig still binds it with the netdev medium.
 MEM=5G
@@ -22,9 +22,10 @@ dts() {
 }
 script() {
 	cat <<'X'
-want "only the window is used"
 want "maxion: Sv48 active, satp 0x9000000000"
-want "RAM 0x100000000..0x140000000"
+want "maxion: kernel 0x100000000.."
+want "maxion: RAM 0x8"
+want "..0x1c0000000"
 want "rtc: host sample 1700000000.000000000"
 # the stop message comes before or after the prompt, but not into a command
 if {[string first "mxp: link stopped" [want "bootargs is"]] < 0} {

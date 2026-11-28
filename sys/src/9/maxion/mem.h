@@ -1,7 +1,7 @@
 #include "../rva20/mem.h"
 
 /*
- * four-level page tables, for Sv48: the RAM window at 0x8600000000
+ * four-level page tables, for Sv48: the card's RAM, from 0x8000000000,
  * is out of Sv39's reach (addrmap.c)
  */
 #undef EVASHIFT

@@ -1,6 +1,6 @@
 # The card's layout: 9maxion at 0x8600200000 in sparse RAM, of which
 # the tree gives it only the GiB at 0x8600000000, as the host's does.
-# The window is out of Sv39's reach and user space starts at 1TiB.
+# That RAM is out of Sv39's reach and user space starts at 1TiB.
 MACHINE=virt,memory-backend=m
 MEM=544G
 QEMUARGS='-object memory-backend-ram,id=m,size=544G,reserve=off'
@@ -15,7 +15,8 @@ script() {
 	cat <<'X'
 want "meminit: uzero 0x10000000000"
 want "maxion: Sv48 active"
-want "RAM 0x8600000000..0x8640000000"
+want "maxion: kernel 0x8600000000.."
+want "..0x8640000000"
 want "M memory: "
 want "rtc: no host time sample"
 rc

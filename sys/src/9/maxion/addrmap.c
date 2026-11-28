@@ -1,15 +1,15 @@
 /*
  * ET-SoC-1 Maxion address map, in place of ../rva23/addrmap.c.
  *
- * OpenSBI starts the hart in a 1GiB aligned RAM window at
- * 0x8600000000, out of Sv39's reach, so this kernel's page tables have
- * four levels (mem.h) and it runs in Sv48; user space starts at the
- * root slot above the window and each Mach's root is a copy of the
- * kernel's.  Only the window, the console UART, the device tree and
- * the packet mailbox page are mapped, and vmap refuses anything else.
- * The PLIC is shared with the service processor's firmware, so it is
- * neither mapped nor used: the console UART is polled.  No PCI
- * scanner is linked either: QEMU's ECAM address is a Maxion mailbox.
+ * OpenSBI starts the harts at 0x8600200000, out of Sv39's reach, so
+ * this kernel's page tables have four levels (mem.h) and it runs in
+ * Sv48; user space starts at the root slot above the RAM and each
+ * Mach's root is a copy of the kernel's.  Only the kernel's own area,
+ * the RAM banks, the console UART, the device tree and the packet
+ * mailbox page are mapped, and vmap refuses anything else.  The PLIC
+ * is shared with the service processor's firmware, so it is neither
+ * mapped nor used: the console UART is polled.  No PCI scanner is
+ * linked either: QEMU's ECAM address is a Maxion mailbox.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -17,11 +17,13 @@
 #include "dat.h"
 #include "fns.h"
 
-extern u64int *sv48;
+extern u64int *sv48, *pGiB;
 
 uintptr	bootsatp;	/* kmapram's satp, for cpumain (l.s) */
 
-static uintptr ramlo, ramhi;	/* the RAM window */
+/* the kernel's area from VDRAM, then the RAM banks */
+static uintptr ramlo[1+nelem(conf.mem)], ramhi[1+nelem(conf.mem)];
+static int nram;
 
 void
 mmu1init(void)
@@ -75,43 +77,54 @@ mapped(uintptr pa)
 }
 
 /*
- * Fail closed: the window is the 1GiB from VDRAM, which must be
- * aligned and all in the memory map, as one leaf maps it.  RAM
- * outside it is not used.
+ * What meminit left: the kernel's area from VDRAM up to the boot page
+ * tables after end, and conf.mem, which leaves out the reserved
+ * regions, where the host's tree puts the firmware.  Taken before
+ * bootptpage carves tables from conf.mem[0].
  */
 static void
-window(void)
+ram(void)
 {
 	Confmem *cm;
-	uvlong a, n;
 
-	ramlo = VDRAM;
-	ramhi = ramlo + GiB;
-	if((ramlo & (GiB-1)) != 0 || ramhi > uzero)
-		panic("maxion: no aligned 1GiB RAM window at %#p", ramlo);
-	for(a = ramlo; a < ramhi; a += n)
-		if((n = memmapsize(a, 0)) == 0)
-			panic("maxion: no memory at %#llux in the RAM window", a);
+	nram = 0;
+	ramlo[nram] = VDRAM;
+	ramhi[nram] = (uintptr)pGiB + BY2PG;
+	nram++;
 	for(cm = conf.mem; cm < &conf.mem[nelem(conf.mem)]; cm++){
 		if(cm->npage == 0)
 			continue;
-		if(cm->base < ramlo || cm->limit > ramhi)
-			print("maxion: ram %#p-%#p: only the window is used\n",
-				cm->base, cm->limit);
-		if(cm->base < ramlo)
-			cm->base = ramlo;
-		if(cm->limit > ramhi)
-			cm->limit = ramhi;
-		if(cm->limit < cm->base)
-			cm->limit = cm->base;
-		cm->npage = (cm->limit - cm->base)/BY2PG;
+		if(cm->base < ramhi[0] && cm->limit > ramlo[0])
+			panic("maxion: RAM %#p-%#p in the kernel's area", cm->base, cm->limit);
+		ramlo[nram] = cm->base;
+		ramhi[nram] = cm->limit;
+		nram++;
 	}
 }
 
 /*
- * From meminit, still in Bare mode: map the window, the console UART,
- * the device tree (for #P/dtb and dtbchosen) and, once the host has
- * initialized it, the packet page, then switch to Sv48.
+ * Map [pa, e) with the largest leaves that fit, so that no superpage
+ * strays out of the bank into firmware memory or a hole: an OpenSBI
+ * PMP region must never share one with RAM (erratum 3.34).
+ */
+static void
+mapram(uintptr pa, uintptr e, uintptr attr)
+{
+	int l;
+
+	while(pa < e){
+		for(l = 2; l > 0; l--)
+			if((pa & (PGLSZ(l)-1)) == 0 && e - pa >= PGLSZ(l))
+				break;
+		mapleaf(pa, l, attr);
+		pa += PGLSZ(l);
+	}
+}
+
+/*
+ * From meminit, still in Bare mode: map the kernel and the RAM, the
+ * console UART, the device tree (for #P/dtb and dtbchosen) and, once
+ * the host has initialized it, the packet page, then switch to Sv48.
  */
 void
 kmapram(void)
@@ -127,9 +140,10 @@ kmapram(void)
 	if(!dtbsocmatch("esperanto,et-soc-1")
 	&& ((p = getconf("*soc")) == nil || strcmp(p, "maxion") != 0))
 		panic("maxion: not an ET-SoC-1 device tree (*soc=maxion overrides)");
-	window();
+	ram();
 	attr = PTEVALID|PTEREAD|PTEWRITE|PTEACCESSED|PTEDIRTY;
-	mapleaf(ramlo, 2, attr|PTEEXEC);
+	for(i = 0; i < nram; i++)
+		mapram(ramlo[i], ramhi[i], attr|PTEEXEC);
 	for(i = 0; i < dtbnuart(); i++){
 		du = dtbuart(i);
 		if(du != nil && du->ok && du->isconsole){
@@ -142,7 +156,7 @@ kmapram(void)
 	len = dtbblob(&dt);
 	if(len > 0)
 		for(pa = (uintptr)dt & ~(BY2PG-1); pa < (uintptr)dt + len; pa += BY2PG)
-			if(pa < ramlo || pa >= ramhi)
+			if(!mapped(pa))
 				mapleaf(pa, 0, attr);
 	/*
 	 * The packet mailbox is one page of the service processor's SRAM,
@@ -151,8 +165,7 @@ kmapram(void)
 	n = dtbfind("esperanto,maxion-packet-v1", 0);
 	if(n != nil && n->ok && n->size == BY2PG && (n->base & (BY2PG-1)) == 0
 	&& dtbchosen("esperanto,mxpacket-page-initialized", nil) != nil){
-		if(n->base == 0 || n->base + BY2PG > uzero
-		|| n->base < ramhi && n->base + BY2PG > ramlo)
+		if(n->base == 0 || n->base + BY2PG > uzero || mapped(n->base))
 			print("maxion: packet page %#llux in RAM or user space; not used\n", n->base);
 		else
 			mapleaf(n->base, 0, attr);
@@ -163,7 +176,10 @@ kmapram(void)
 	wsatp(satp);
 	if(rsatp() != satp)
 		panic("maxion: Sv48 rejected");
-	print("maxion: Sv48 active, satp %#p, RAM %#p..%#p\n", satp, ramlo, ramhi);
+	print("maxion: Sv48 active, satp %#p\n", satp);
+	print("maxion: kernel %#p..%#p\n", ramlo[0], ramhi[0]);
+	for(i = 1; i < nram; i++)
+		print("maxion: RAM %#p..%#p\n", ramlo[i], ramhi[i]);
 }
 
 /* only what kmapram mapped */
