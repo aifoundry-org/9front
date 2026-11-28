@@ -1,11 +1,11 @@
 CONF=maxion
 CONFLIST=maxion maxioncpuwait
 
-# The rva20 kernel for the ET-SoC-1's Maxion hart (RV64GC, booted by
+# The rva20 kernel for the ET-SoC-1's Maxion harts (RV64GC, booted by
 # the PCIe host with OpenSBI in a 1GiB RAM window at 0x8600000000):
 # ../rva23's sources with ../rva20's timer, cache and DMA files, and
-# this directory's page table depth and uniprocessor limit (mem.h),
-# address map (addrmap.c) and drivers.  maxioncpuwait is maxion with
+# this directory's page table depth (mem.h), address map (addrmap.c),
+# cmpswap without LR (cas.c) and drivers.  maxioncpuwait is maxion with
 # the cpuwait boot file system.
 loadaddr=0x8600200000
 
@@ -133,8 +133,6 @@ RVA23FILES=`{../port/mkfilelist ../rva23 ../rva20}
 
 l.$O:	l.s ../rva23/l.s
 	$AS $AFLAGS -I. -I../rva23 l.s
-cas.$O:	../rva23/cas.s
-	$AS $AFLAGS -I. -I../rva23 -. ../rva23/cas.s
 strap.$O:	../rva23/strap.s
 	$AS $AFLAGS -I. -I../rva23 -. ../rva23/strap.s
 fp.$O:	../rva23/fp.s

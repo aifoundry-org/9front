@@ -1,7 +1,7 @@
 /*
  * ../rva23/l.s, assembled from here so that its #include "mem.h"
- * finds this directory's mem.h (MAXMACH): ja searches the
- * directory of the file being assembled first.
+ * finds this directory's mem.h: ja searches the directory of the
+ * file being assembled first.
  *
  * Its cpumain turns paging on with sv39, but this kernel runs on
  * kmapram's Sv48 root, and its RAM at 0x86_0000_0000 is beyond what

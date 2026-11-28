@@ -6,7 +6,3 @@
  */
 #undef EVASHIFT
 #define EVASHIFT	48
-
-/* uniprocessor */
-#undef MAXMACH
-#define MAXMACH		1

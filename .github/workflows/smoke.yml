@@ -64,7 +64,7 @@ jobs:
         if: matrix.kernel == '9rva23'
         run: |
           tar -xf "$RUNNER_TEMP/binaries/riscv64.tar.gz" riscv64/9maxion
-          .github/ci/qemutest.sh -o "$RUNNER_TEMP/qemutest" riscv64/9maxion maxion/smoke maxion/mxp maxion/card
+          .github/ci/qemutest.sh -o "$RUNNER_TEMP/qemutest" riscv64/9maxion maxion/smoke maxion/mxp maxion/card maxion/smp maxion/fpswitch
 
       - name: Upload QEMU test logs
         if: failure() && matrix.kernel == '9rva23'
