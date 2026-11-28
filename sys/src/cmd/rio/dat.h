@@ -7,6 +7,7 @@ enum
 	Qtap,
 	Qwsys,		/* directory of window directories */
 	Qwsysdir,		/* window directory, child of wsys */
+	Qtheme,
 
 	Qcons,
 	Qconsctl,
@@ -296,18 +297,9 @@ Cursor	whitearrow;
 Cursor	query;
 Cursor	*corners[9];
 Cursor	skull;
+int		defwinwidth;
 
-Image	*background;
-Image	*cols[NCOL];
-Image	*titlecol;
-Image	*lighttitlecol;
-Image	*dholdcol;
-Image	*holdcol;
-Image	*lightholdcol;
-Image	*paleholdcol;
-Image	*paletextcol;
-Image	*sizecol;
-int	reverse;	/* there are no pastel paints in the dungeons and dragons world -- rob pike */
+#include "col.h"
 
 Window	**window;
 Window	*wkeyboard;	/* window of simulated keyboard */

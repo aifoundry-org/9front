@@ -563,6 +563,10 @@ xfidwrite(Xfid *x)
 		snarfversion++;
 		break;
 
+	case Qtheme:
+		themeload(x->data, cnt);
+		break;
+
 	case Qwdir:
 		if(cnt == 0)
 			break;
@@ -846,6 +850,10 @@ xfidread(Xfid *x)
 		filsysrespond(x->fs, x, &fc, nil);
 		free(t);
 		break;
+
+	case Qtheme:
+		t = themestring(&n);
+		goto Text;
 
 	case Qwdir:
 		t = estrdup(w->dir);

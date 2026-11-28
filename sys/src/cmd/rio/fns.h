@@ -30,6 +30,7 @@ void	getsnarf(void);
 void	timerinit(void);
 int	goodrect(Rectangle);
 int	inborder(Rectangle, Point);
+void	redraw(int full, int resized);
 
 #define	runemalloc(n)		malloc((n)*sizeof(Rune))
 #define	runerealloc(a, n)	realloc(a, (n)*sizeof(Rune))
