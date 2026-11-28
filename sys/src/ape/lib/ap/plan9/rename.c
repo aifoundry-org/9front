@@ -93,8 +93,24 @@ movedir(const char *from, const char *to, Dir *s, Dir *d)
 	return r;
 }
 
-int
-rename(const char *from, const char *to)
+static char*
+trimslash(const char *path, int *slash)
+{
+	char *p;
+	int n;
+
+	if((p = strdup(path)) == nil)
+		return nil;
+	n = strlen(p);
+	while(n > 1 && p[n-1] == '/'){
+		p[--n] = '\0';
+		*slash = 1;
+	}
+	return p;
+}
+
+static int
+rename1(const char *from, const char *to, int slash)
 {
 	char buf[8192], *f, *t;
 	Dir *s, *d, nd;
@@ -113,6 +129,11 @@ rename(const char *from, const char *to)
 
 	if((s = _dirstat(from)) == nil){
 		_syserrno();
+		return -1;
+	}
+	if(slash && (s->mode & DMDIR) == 0){
+		free(s);
+		errno = ENOTDIR;
 		return -1;
 	}
 	if((d = _dirstat(to)) != nil){
@@ -183,4 +204,26 @@ err:
 	free(s);
 	free(d);
 	return -1;
+}
+
+/* a trailing slash names the directory itself */
+int
+rename(const char *from, const char *to)
+{
+	char *f, *t;
+	int r, slash;
+
+	slash = 0;
+	f = trimslash(from, &slash);
+	t = trimslash(to, &slash);
+	if(f == nil || t == nil){
+		free(f);
+		free(t);
+		errno = ENOMEM;
+		return -1;
+	}
+	r = rename1(f, t, slash);
+	free(f);
+	free(t);
+	return r;
 }
