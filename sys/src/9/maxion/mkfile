@@ -2,7 +2,7 @@ CONF=maxion
 CONFLIST=maxion maxioncpuwait
 
 # The rva20 kernel for the ET-SoC-1's Maxion harts (RV64GC, booted by
-# the PCIe host with OpenSBI in a 1GiB RAM window at 0x8600000000):
+# the PCIe host with OpenSBI at 0x8600200000):
 # ../rva23's sources with ../rva20's timer, cache and DMA files, and
 # this directory's page table depth (mem.h), address map (addrmap.c),
 # cmpswap without LR (cas.c) and drivers.  maxioncpuwait is maxion with
