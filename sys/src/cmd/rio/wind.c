@@ -293,22 +293,22 @@ wsetselect(Window *w, uint q0, uint q1)
 static void
 wborder(Window *w, int type)
 {
-	Image *col;
+	Image *c;
 
 	if(w->i == nil)
 		return;
 	if(w->holding){
 		if(type == Selborder)
-			col = holdcol;
+			c = col[Colhold];
 		else
-			col = paleholdcol;
+			c = col[Colpalehold];
 	}else{
 		if(type == Selborder)
-			col = titlecol;
+			c = col[Coltitle];
 		else
-			col = lighttitlecol;
+			c = col[Colltitle];
 	}
-	border(w->i, w->i->r, Selborder, col, ZP);
+	border(w->i, w->i->r, Selborder, c, ZP);
 }
 
 static void
@@ -316,14 +316,14 @@ wsetcols(Window *w, int topped)
 {
 	if(w->holding)
 		if(topped)
-			w->cols[TEXT] = holdcol;
+			w->cols[TEXT] = col[Colhold];
 		else
-			w->cols[TEXT] = lightholdcol;
+			w->cols[TEXT] = col[Collhold];
 	else
 		if(topped)
-			w->cols[TEXT] = cols[TEXT];
+			w->cols[TEXT] = col[Coltext];
 		else
-			w->cols[TEXT] = paletextcol;
+			w->cols[TEXT] = col[Colpaletext];
 }
 
 void
@@ -359,12 +359,12 @@ wresize(Window *w, Image *i)
 	w->lastsr = ZR;
 	r.min.x += Scrollwid+Scrollgap;
 	frclear(w, FALSE);
-	frinit(w, r, w->font, w->i, cols);
+	frinit(w, r, w->font, w->i, &col[Colback]);
 	wsetcols(w, w == input);
 	w->maxtab = maxtab*stringwidth(w->font, "0");
 	if(!w->mouseopen || !w->winnameread){
 		r = insetrect(w->i->r, Selborder);
-		draw(w->i, r, cols[BACK], nil, w->entire.min);
+		draw(w->i, r, col[Colback], nil, w->entire.min);
 		wfill(w);
 		wsetselect(w, w->q0, w->q1);
 		wscrdraw(w);
@@ -405,7 +405,7 @@ wrefresh(Window *w)
 	else
 		wborder(w, Unselborder);
 	r = insetrect(w->i->r, Selborder);
-	draw(w->i, r, w->cols[BACK], nil, w->entire.min);
+	draw(w->i, r, col[Colback], nil, w->entire.min);
 	wfill(w);
 	w->ticked = 0;
 	if(w->p0 > 0)
@@ -1282,7 +1282,7 @@ wmk(Image *i, Mousectl *mc, Channel *ck, Channel *cctl, int scrolling)
 	w->scrollr.max.x = r.min.x+Scrollwid;
 	w->lastsr = ZR;
 	r.min.x += Scrollwid+Scrollgap;
-	frinit(w, r, font, i, cols);
+	frinit(w, r, font, i, &col[Colback]);
 	w->maxtab = maxtab*stringwidth(font, "0");
 	w->topped = ++topped;
 	w->id = ++id;
@@ -1291,7 +1291,7 @@ wmk(Image *i, Mousectl *mc, Channel *ck, Channel *cctl, int scrolling)
 	w->dir = estrdup(startdir);
 	w->label = estrdup("<unnamed>");
 	r = insetrect(w->i->r, Selborder);
-	draw(w->i, r, cols[BACK], nil, w->entire.min);
+	draw(w->i, r, col[Colback], nil, w->entire.min);
 	wborder(w, Selborder);
 	wscrdraw(w);
 	incref(w);	/* ref will be removed after mounting; avoids delete before ready to be deleted */
@@ -1307,6 +1307,7 @@ wclosewin(Window *w)
 	w->i = nil;
 	/* move it off-screen to hide it, in case client is slow in letting it go */
 	originwindow(i, i->r.min, view->r.max);
+	replclipr(i, 0, ZR);
 	freeimage(i);
 }
 

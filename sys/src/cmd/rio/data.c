@@ -184,33 +184,187 @@ Cursor *corners[9] = {
 	&bl,	&b,	&br,
 };
 
+enum {
+	Rgbcol,
+	Mixcol,
+	Imagecol,
+	Redraw = 1<<0,
+	Full = 1<<1,
+};
+
+typedef struct Color Color;
+
+struct Color {
+	char *id;
+	int type;
+	union {
+		struct{
+			u32int rgb;
+			u32int rgb3;
+		};
+		char *path;
+	};
+	int flags;
+};
+
+static Color theme[Numcolors] = {
+	[Colrioback]   = {"rioback",   Rgbcol, {0x777777}, Redraw|Full},
+	[Colback]      = {"back",      Rgbcol, {0xffffff}, Redraw},
+	[Colhigh]      = {"high",      Rgbcol, {0xcccccc}, Redraw},
+	[Colbord]      = {"border",    Rgbcol, {0x999999}, Redraw},
+	[Coltext]      = {"text",      Rgbcol, {DBlack>>8}, Redraw},
+	[Colhtext]     = {"htext",     Rgbcol, {DBlack>>8}, Redraw},
+	[Coltitle]     = {"title",     Rgbcol, {DGreygreen>>8}, Redraw},
+	[Colltitle]    = {"ltitle",    Rgbcol, {DPalegreygreen>>8}, Redraw},
+	[Colhold]      = {"hold",      Rgbcol, {DMedblue>>8}, Redraw},
+	[Collhold]     = {"lhold",     Rgbcol, {DGreyblue>>8}, Redraw},
+	[Colpalehold]  = {"palehold",  Rgbcol, {DPalegreyblue>>8}, Redraw},
+	[Colpaletext]  = {"paletext",  Rgbcol, {0x666666}, Redraw},
+	[Colsize]      = {"size",      Rgbcol, {DRed>>8}, Redraw},
+	[Colmenubar]   = {"menubar",   Rgbcol, {DDarkgreen>>8}, 0},
+	[Colmenuback]  = {"menuback",  Rgbcol, {0xeaffea}, 0},
+	[Colmenuhigh]  = {"menuhigh",  Rgbcol, {DDarkgreen>>8}, 0},
+	[Colmenubord]  = {"menubord",  Rgbcol, {DMedgreen>>8}, 0},
+	[Colmenutext]  = {"menutext",  Rgbcol, {DBlack>>8}, 0},
+	[Colmenuhtext] = {"menuhtext", Rgbcol, {0xeaffea}, 0},
+};
+
+Image *col[Numcolors];
+
+static char *
+readall(int f, int *osz)
+{
+	int bufsz, sz, n;
+	char *s;
+
+	bufsz = 1023;
+	s = nil;
+	for(sz = 0;; sz += n){
+		if(bufsz-sz < 1024){
+			bufsz *= 2;
+			s = realloc(s, bufsz);
+		}
+		if((n = readn(f, s+sz, bufsz-sz-1)) < 1)
+			break;
+	}
+	if(n < 0 || sz < 1){
+		free(s);
+		return nil;
+	}
+	s[sz] = 0;
+	*osz = sz;
+
+	return s;
+}
+
 void
 iconinit(void)
 {
-	background = allocimage(display, Rect(0,0,1,1), screen->chan, 1, 0x777777FF);
+	int i, f, sz;
+	char *s;
 
-	/* greys are multiples of 0x11111100+0xFF, 14* being palest */
-	cols[BACK] = allocimage(display, Rect(0,0,1,1), CMAP8, 1, 0xFFFFFFFF^reverse);
-	cols[BORD] = allocimage(display, Rect(0,0,1,1), CMAP8, 1, 0x999999FF^reverse);
-	cols[TEXT] = allocimage(display, Rect(0,0,1,1), CMAP8, 1, 0x000000FF^reverse);
-	cols[HTEXT] = allocimage(display, Rect(0,0,1,1), CMAP8, 1, 0x000000FF);
-	if(!reverse) {
-		cols[HIGH] = allocimage(display, Rect(0,0,1,1), CMAP8, 1, 0xCCCCCCFF);
-		titlecol = allocimage(display, Rect(0,0,1,1), CMAP8, 1, DGreygreen);
-		lighttitlecol = allocimage(display, Rect(0,0,1,1), CMAP8, 1, DPalegreygreen);
-	} else {
-		cols[HIGH] = allocimage(display, Rect(0,0,1,1), CMAP8, 1, DPurpleblue);
-		titlecol = allocimage(display, Rect(0,0,1,1), CMAP8, 1, DPurpleblue);
-		lighttitlecol = allocimage(display, Rect(0,0,1,1), CMAP8, 1, 0x222222FF);
+	if((f = open("/dev/theme", OREAD|OCEXEC)) >= 0){
+		if((s = readall(f, &sz)) != nil)
+			themeload(s, sz);
+		free(s);
+		close(f);
 	}
-	dholdcol = allocimage(display, Rect(0,0,1,1), CMAP8, 1, DMedblue);
-	lightholdcol = allocimage(display, Rect(0,0,1,1), CMAP8, 1, DGreyblue);
-	paleholdcol = allocimage(display, Rect(0,0,1,1), CMAP8, 1, DPalegreyblue);
-	paletextcol = allocimage(display, Rect(0,0,1,1), CMAP8, 1, 0x666666FF^reverse);
-	sizecol = allocimage(display, Rect(0,0,1,1), CMAP8, 1, DRed);
 
-	if(reverse == 0)
-		holdcol = dholdcol;
-	else
-		holdcol = paleholdcol;
+	for(i = 0; i < nelem(col); i++){
+		if(col[i] == nil)
+			col[i] = allocimage(display, Rect(0,0,1,1), XRGB32, 1, theme[i].rgb<<8|0xff);
+	}
+}
+
+void
+themeload(char *s, int n)
+{
+	int i, fd, flags;
+	char *t, *a[4], *e, *newp;
+	Image *newc, *repl;
+	u32int rgb, rgb3;
+
+	if((t = malloc(n+1)) == nil)
+		return;
+	memmove(t, s, n);
+	t[n] = 0;
+
+	flags = 0;
+	for(s = t; s != nil && *s; s = e){
+		if((e = strchr(s, '\n')) != nil)
+			*e++ = 0;
+		if((n = tokenize(s, a, 4)) >= 2 && n <= 3){
+			for(i = 0; i < nelem(theme); i++) {
+				if(strcmp(theme[i].id, a[0]) == 0) {
+					newc = nil;
+					if(n == 2 && a[1][0] == '/'){
+						if((fd = open(a[1], OREAD)) >= 0){
+							if((newc = readimage(display, fd, 0)) == nil)
+								goto End;
+							close(fd);
+							if((repl = allocimage(display, Rect(0, 0, Dx(newc->r), Dy(newc->r)), XRGB32, 1, 0x000000ff)) == nil)
+								goto End;
+							if(theme[i].type == Imagecol)
+								free(theme[i].path);
+							if((newp = strdup(a[1])) == nil)
+								goto End;
+							theme[i].type = Imagecol;
+							theme[i].path = newp;
+							draw(repl, repl->r, newc, 0, newc->r.min);
+							freeimage(newc);
+							newc = repl;
+						}
+					}else{
+						rgb = strtoul(a[1], nil, 16);
+						if(n == 2){
+							rgb3 = 0;
+							newc = allocimage(display, Rect(0, 0, 1, 1), XRGB32, 1, rgb<<8|0xff);
+						}else{
+							rgb3 = strtoul(a[2], nil, 16);
+							newc = allocimagemix(display, rgb<<8|0xff, rgb3<<8|0xff);
+						}
+						if(newc != nil){
+							if(theme[i].type == Imagecol)
+								free(theme[i].path);
+							theme[i].type = n == 2 ? Rgbcol : Mixcol;
+							theme[i].rgb = rgb;
+							theme[i].rgb3 = rgb3;
+						}
+					}
+					if(new != nil){
+						freeimage(col[i]);
+						col[i] = newc;
+						flags |= theme[i].flags;
+					}
+					break;
+				}
+			}
+		}
+	}
+End:
+	free(t);
+	if(flags & Redraw)
+		redraw(flags & Full, 0);
+}
+
+char *
+themestring(int *n)
+{
+	char *s, *t, *e;
+	int i;
+
+	if((t = malloc(512)) != nil){
+		s = t;
+		e = s+512;
+		for(i = 0; i < nelem(theme); i++)
+			if(theme[i].type == Rgbcol)
+				s = seprint(s, e, "%s\t%06ux\n", theme[i].id, theme[i].rgb);
+			else if(theme[i].type == Mixcol)
+				s = seprint(s, e, "%s\t%06ux\t%06ux\n", theme[i].id, theme[i].rgb, theme[i].rgb3);
+			else if(theme[i].type == Imagecol)
+				s = seprint(s, e, "%s\t%s\n", theme[i].id, theme[i].path);
+		*n = s - t;
+	}
+
+	return t;
 }

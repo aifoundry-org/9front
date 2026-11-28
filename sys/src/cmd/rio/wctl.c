@@ -148,8 +148,8 @@ newrect(void)
 	static int i = 0;
 	int minx, miny, dx, dy;
 
-	dx = min(600, Dx(screen->r) - 2*Borderwidth);
-	dy = min(400, Dy(screen->r) - 2*Borderwidth);
+	dx = min(defwinwidth, Dx(screen->r) - 2*Borderwidth);
+	dy = min(defwinwidth*2/3, Dy(screen->r) - 2*Borderwidth);
 	minx = 32 + 16*i;
 	miny = 32 + 16*i;
 	i++;
