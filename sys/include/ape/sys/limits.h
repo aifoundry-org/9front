@@ -11,7 +11,7 @@
 #undef	LINK_MAX
 #define	LINK_MAX	1
 #undef	NAME_MAX
-#define	NAME_MAX	27
+#define	NAME_MAX	143
 #undef	PATH_MAX
 #define	PATH_MAX	1023
 #undef	NGROUPS_MAX
