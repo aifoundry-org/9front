@@ -101,6 +101,9 @@ catch(void*, char *msg)
 		intr = 1;
 		noted(NCONT);
 	}
+	/* the reader has gone after the remote eof; nothing is lost */
+	if(recv.eof && strncmp(msg, "sys: write on closed pipe", 25) == 0)
+		noted(NCONT);
 	noted(NDFLT);
 }
 
