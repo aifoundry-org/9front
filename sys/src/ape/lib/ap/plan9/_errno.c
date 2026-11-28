@@ -101,6 +101,7 @@ static struct errmap {
 	{ENOBUFS,	"insufficient buffer space"},
 	{EOPNOTSUPP,	"operation not supported"},
 	{EADDRINUSE,	"address in use"},
+	{EADDRNOTAVAIL,	"not a local IP address"},
 	{EGREG,		"unnamed error message"},
 
 	/* from lib9p, hjfs and the kernel */
