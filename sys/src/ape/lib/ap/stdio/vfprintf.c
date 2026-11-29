@@ -74,8 +74,8 @@ static int tflag[] = {	/* trailing flags */
 0,	0,	0,	0,	0,	0,	0,	0,	/*  P  Q  R  S  T  U  V  W */
 0,	0,	0,	0,	0,	0,	0,	0,	/*  X  Y  Z  [  \  ]  ^  _ */
 0,	0,	0,	0,	0,	0,	0,	0,	/*  `  a  b  c  d  e  f  g */
-SHORT,	0,	0,	0,	LONG,	0,	0,	0,	/*  h  i  j  k  l  m  n  o */
-0,	0,	0,	0,	0,	0,	0,	0,	/*  p  q  r  s  t  u  v  w */
+SHORT,	0,	VLONG,	0,	LONG,	0,	0,	0,	/*  h  i  j  k  l  m  n  o */
+0,	0,	0,	0,	LONG,	0,	0,	0,	/*  p  q  r  s  t  u  v  w */
 0,	0,	LONG,	0,	0,	0,	0,	0,	/*  x  y  z  {  |  }  ~ ^? */
 
 0,	0,	0,	0,	0,	0,	0,	0,
@@ -190,7 +190,7 @@ vfprintf(FILE *f, const char *s, va_list args)
 		else
 			precision = -1;
 
-		if(sizeof(void*) == sizeof(long long))
+		if(sizeof(size_t) == sizeof(long long))
 			tflag['z'] = VLONG;
 
 		while(tfl = tflag[*s&_IO_CHMASK]){
