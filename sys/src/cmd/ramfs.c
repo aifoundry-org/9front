@@ -343,10 +343,10 @@ fswstat(Req *r)
 		free(f->name);
 		f->name = estrdup9p(r->d.name);
 	}
-	if(r->d.length != ~0 && r->d.length != f->length)
+	if(r->d.length != ~0 && r->d.length != f->length){
 		truncfile(f, r->d.length);
-
-	accessfile(f, AWRITE);
+		accessfile(f, AWRITE);
+	}
 	if(r->d.mtime != ~0){
 		f->mtime = r->d.mtime;
 	}
