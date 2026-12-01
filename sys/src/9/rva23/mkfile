@@ -63,6 +63,7 @@ OBJ=\
 	mmu.$O\
 	mem.$O\
 	memmap.$O\
+	uncache.$O\
 	plic.$O\
 	aplic.$O\
 	intr.$O\
