@@ -12,6 +12,7 @@ ARCH=\
 	pc64\
 	pc\
 	#ppc\
+	rva20\
 	rva23\
 	sgi\
 	teg2\
