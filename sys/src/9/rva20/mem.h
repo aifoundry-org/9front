@@ -1,6 +1,6 @@
 /*
  * RVA20 harts: the rva23 memory layout, without Svpbmt, whose PTE
- * bits are reserved on them.
+ * bits are reserved on them, and loaded 2MB above DRAM.
  */
 #include "../rva23/mem.h"
 
@@ -12,3 +12,6 @@
 #define PTECACHED	0
 #define PTEUNCACHED	0
 #define PTEIO		0
+
+#undef TEXTOFF
+#define TEXTOFF		0x200000
