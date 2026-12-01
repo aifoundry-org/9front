@@ -1,15 +1,22 @@
 #!/bin/rc
+# mkfilelist dir [dir ...]: the stems of dir's .c files that are
+# neither in . nor in the other dirs, as a mk regular expression
+# alternation: a|b|c
 
 rfork e
-switch($#*){
-case 1
-	RE=`{echo *.c | sed 's/ /|/g; s/.*/^(&)$/'}
-	if(~ $RE '^(*.c)$')
-		LIST=`{builtin cd $1; ls *.c }
-	if not
-		LIST=`{builtin cd $1; ls *.c | grep -v ''$RE''}
-	echo $LIST | sed 's/\.c//g; s/ +/|/g'
-case *
+if(~ $#* 0)
 	exit 'usage'
+dir=$1
+shift
+c=*.c
+for(d in $*)
+	c=($c $d/*.c)
+skip=`{ls -p $c >[2]/dev/null}
+if(~ $#skip 0)
+	LIST=`{builtin cd $dir; ls *.c}
+if not{
+	RE=`{echo $skip | sed 's/ /|/g; s/.*/^(&)$/'}
+	LIST=`{builtin cd $dir; ls *.c | grep -v ''$RE''}
 }
+echo $LIST | sed 's/\.c//g; s/ +/|/g'
 exit ''
