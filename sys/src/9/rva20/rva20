@@ -1,0 +1,70 @@
+dev
+	arch
+	root
+	cons
+	swap
+	env
+	pipe
+	proc
+	mnt
+	srv
+	shr
+	dup
+	tls
+	cap
+	fs
+	dtracy
+	ether	netif
+#	bridge	log
+	ip	arp chandial ip ipv6 ipaux iproute netlog nullmedium pktmedium inferno
+	uart
+	draw	screen swcursor
+	mouse	screen swcursor
+	usb
+	i2c
+	gpio	gpio
+#	rtc
+	pci	pci
+	sd
+	virtio9p	pci virtio10mem
+
+	dtracy
+
+link
+	usbxhcipci	pci usbxhci
+	ethervirtio10 virtio10mem pci
+#	ethersink
+	ethermedium
+	loopbackmedium
+#	netdevmedium
+	pciqemu		pci
+
+ip
+	tcp
+	udp
+	il
+	ipifc
+	icmp
+	icmp6
+	igmp
+	ipmux
+misc
+# soc modules: boards before their SoC, the first match is used
+	socvirt
+#	gic
+	uarti8250
+	sdvirtio10	pci sdscsi
+
+	dtracysys
+	dtracytimer
+	dtracydev
+
+
+port
+	int cpuserver = 0;
+bootdir
+	/$objtype/bin/paqfs
+	/$objtype/bin/rc
+	/$objtype/bin/auth/factotum
+	$CONF.bootfs.paq	bootfs.paq
+	boot
