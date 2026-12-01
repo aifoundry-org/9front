@@ -2282,7 +2282,7 @@ dpuk3fbaddr(int w, int h, int stride)
 	/* panics on failure -- see STATUS note above, not a nil return */
 	v = xspanalloc(FbReserve, BY2PG, 0);
 
-	/* Mark this range non-cacheable in place via mmuuncache() (mmu.c).
+	/* Mark this range non-cacheable in place via mmuuncache() (uncache.c).
 	 * The display DMAs from here and this SoC is not coherent: without
 	 * this, every CPU write would need an explicit cachedwbinvse()
 	 * before the DPU can see it -- too costly once devdraw/screeninit()
