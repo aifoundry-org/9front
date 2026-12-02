@@ -39,28 +39,21 @@ ramslot(uintptr pa)
 }
 
 /*
- * Identity-map [0, UZERO): GiB slots holding RAM through L2 tables
- * of 2MiB leaves, the first 6 slots (devices) with 1GiB leaves; other
- * slots stay unmapped.  Then the uncached alias of RAM (kmapuc).
- * Nothing edits these tables later, so the harts' copies of sv39
- * (mmu1init) never go stale.
+ * Identity-map [0, UZERO) with 1GiB leaves: the first 6 slots
+ * (devices) and those holding RAM; other slots stay unmapped.  Then
+ * the uncached alias of RAM (kmapuc).  Nothing edits these tables
+ * later, so the harts' copies of sv39 (mmu1init) never go stale.
  */
 void
 kmapram(void)
 {
-	u64int i, j, pa;
-	u64int *l2;
+	u64int i, pa;
 
 	sv57[0] = ((((u64int)sv48)>>2)) | 1;
 	sv48[0] = ((((u64int)sv39)>>2)) | 1;
 	for(i = 0; i < UZERO/PGLSZ(2); i++){
 		pa = i*PGLSZ(2);
-		if(ramslot(pa)){
-			l2 = bootptpage();
-			for(j = 0; j < 512; j++)
-				l2[j] = PA2PTE(pa + j*PGLSZ(1)) | 0xcf;
-			sv39[i] = PA2PTE((uintptr)l2) | PTEVALID;
-		} else if(i < 6)
+		if(i < 6 || ramslot(pa))
 			sv39[i] = PA2PTE(pa) | 0xcf;
 	}
 	kmapuc();
