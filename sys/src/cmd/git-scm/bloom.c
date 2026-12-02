@@ -607,13 +607,3 @@ int bloom_filter_contains_vec(const struct bloom_filter *filter,
 	return ret;
 }
 
-uint32_t test_bloom_murmur3_seeded(uint32_t seed, const char *data, size_t len,
-				   int version)
-{
-	if (version == 2)
-		return murmur3_seeded_v2(seed, data, len);
-	else if (version == 1)
-		return murmur3_seeded_v1(seed, data, len);
-	else
-		BUG("unexpected bloom version: %d", version);
-}

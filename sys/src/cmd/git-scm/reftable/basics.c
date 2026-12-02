@@ -69,13 +69,6 @@ char *reftable_strdup(const char *str)
 	return result;
 }
 
-void reftable_set_alloc(void *(*malloc)(size_t),
-			void *(*realloc)(void *, size_t), void (*free)(void *))
-{
-	reftable_malloc_ptr = malloc;
-	reftable_realloc_ptr = realloc;
-	reftable_free_ptr = free;
-}
 
 void reftable_buf_init(struct reftable_buf *buf)
 {

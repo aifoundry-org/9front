@@ -104,24 +104,6 @@ int parse_opt_commits(const struct option *opt, const char *arg, int unset)
 	return 0;
 }
 
-int parse_opt_commit(const struct option *opt, const char *arg, int unset)
-{
-	struct object_id oid;
-	struct commit *commit;
-	struct commit **target = opt->value;
-
-	BUG_ON_OPT_NEG(unset);
-
-	if (!arg)
-		return -1;
-	if (repo_get_oid(the_repository, arg, &oid))
-		return error("malformed object name %s", arg);
-	commit = lookup_commit_reference(the_repository, &oid);
-	if (!commit)
-		return error("no such commit %s", arg);
-	*target = commit;
-	return 0;
-}
 
 int parse_opt_object_name(const struct option *opt, const char *arg, int unset)
 {
@@ -139,22 +121,6 @@ int parse_opt_object_name(const struct option *opt, const char *arg, int unset)
 	return 0;
 }
 
-int parse_opt_object_id(const struct option *opt, const char *arg, int unset)
-{
-	struct object_id oid;
-	struct object_id *target = opt->value;
-
-	if (unset) {
-		oidcpy(target, null_oid(the_hash_algo));
-		return 0;
-	}
-	if (!arg)
-		return -1;
-	if (repo_get_oid(the_repository, arg, &oid))
-		return error(_("malformed object name '%s'"), arg);
-	*target = oid;
-	return 0;
-}
 
 int parse_opt_tertiary(const struct option *opt, const char *arg, int unset)
 {

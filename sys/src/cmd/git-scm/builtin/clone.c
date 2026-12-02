@@ -1013,6 +1013,8 @@ int cmd_clone(int argc,
 
 	argc = parse_options(argc, argv, prefix, builtin_clone_options,
 			     builtin_clone_usage, 0);
+	/* Plan 9 has no hard links: always copy */
+	option_no_hardlinks = 1;
 
 	if (argc > 2)
 		usage_msg_opt(_("Too many arguments."),

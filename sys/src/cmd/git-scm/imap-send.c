@@ -34,18 +34,9 @@
 #include "parse-options.h"
 #include "setup.h"
 #include "strbuf.h"
-#ifdef USE_CURL_FOR_IMAP_SEND
-#include "git-curl-compat.h"
-#include "http.h"
-#endif
 
-#if defined(USE_CURL_FOR_IMAP_SEND)
-/* Always default to curl if it's available. */
-#define USE_CURL_DEFAULT 1
-#else
 /* We don't have curl, so continue to use the historical implementation */
 #define USE_CURL_DEFAULT 0
-#endif
 
 static int verbosity;
 static int list_folders;
@@ -71,7 +62,6 @@ static struct option imap_send_options[] = {
 #undef DRV_OK
 #define DRV_OK          0
 #define DRV_MSG_BAD     -1
-#define DRV_BOX_BAD     -2
 #define DRV_STORE_BAD   -3
 
 __attribute__((format (printf, 1, 2)))
@@ -96,11 +86,7 @@ struct imap_server_conf {
 
 struct imap_socket {
 	int fd[2];
-#if defined(NO_OPENSSL) && !defined(HAVE_OPENSSL_CSPRNG)
 	void *ssl;
-#else
-	SSL *ssl;
-#endif
 };
 
 struct imap_buffer {
@@ -177,30 +163,8 @@ static const char *cap_list[] = {
 static int get_cmd_result(struct imap_store *ctx, struct imap_cmd *tcmd);
 
 
-#ifndef NO_OPENSSL
-static void ssl_socket_perror(const char *func)
-{
-	fprintf(stderr, "%s: %s\n", func, ERR_error_string(ERR_get_error(), NULL));
-}
-#endif
-
 static void socket_perror(const char *func, struct imap_socket *sock, int ret)
 {
-#ifndef NO_OPENSSL
-	if (sock->ssl) {
-		int sslerr = SSL_get_error(sock->ssl, ret);
-		switch (sslerr) {
-		case SSL_ERROR_NONE:
-			break;
-		case SSL_ERROR_SYSCALL:
-			perror("SSL_connect");
-			break;
-		default:
-			ssl_socket_perror("SSL_connect");
-			break;
-		}
-	} else
-#endif
 	{
 		if (ret < 0)
 			perror(func);
@@ -211,7 +175,6 @@ static void socket_perror(const char *func, struct imap_socket *sock, int ret)
 	(void)sock;
 }
 
-#ifdef NO_OPENSSL
 static int ssl_socket_connect(struct imap_socket *sock UNUSED,
 			      const struct imap_server_conf *cfg UNUSED,
 			      int use_tls_only UNUSED)
@@ -220,160 +183,9 @@ static int ssl_socket_connect(struct imap_socket *sock UNUSED,
 	return -1;
 }
 
-#else
-
-static int host_matches(const char *host, const ASN1_STRING *asn1_str)
-{
-	const char *pattern = (const char *)ASN1_STRING_get0_data(asn1_str);
-
-	/* embedded NUL characters may open a security hole */
-	if (memchr(pattern, '\0', ASN1_STRING_length(asn1_str)))
-	    return 0;
-
-	if (pattern[0] == '*' && pattern[1] == '.') {
-		pattern += 2;
-		if (!(host = strchr(host, '.')))
-			return 0;
-		host++;
-	}
-
-	return *host && *pattern && !strcasecmp(host, pattern);
-}
-
-static int verify_hostname(X509 *cert, const char *hostname)
-{
-#if (OPENSSL_VERSION_NUMBER >= 0x40000000L)
-	const X509_NAME *subj;
-#else
-	X509_NAME *subj;
-#endif
-	const X509_NAME_ENTRY *cname_entry;
-	const ASN1_STRING *cname;
-	int i, found;
-	STACK_OF(GENERAL_NAME) *subj_alt_names;
-
-	/* try the DNS subjectAltNames */
-	found = 0;
-	if ((subj_alt_names = X509_get_ext_d2i(cert, NID_subject_alt_name, NULL, NULL))) {
-		int num_subj_alt_names = sk_GENERAL_NAME_num(subj_alt_names);
-		for (i = 0; !found && i < num_subj_alt_names; i++) {
-			int ntype;
-			GENERAL_NAME *subj_alt_name = sk_GENERAL_NAME_value(subj_alt_names, i);
-			ASN1_STRING *subj_alt_str = GENERAL_NAME_get0_value(subj_alt_name, &ntype);
-
-			if (ntype == GEN_DNS && host_matches(hostname, subj_alt_str))
-				found = 1;
-		}
-		sk_GENERAL_NAME_pop_free(subj_alt_names, GENERAL_NAME_free);
-	}
-	if (found)
-		return 0;
-
-	/* try the common name */
-	if (!(subj = X509_get_subject_name(cert)))
-		return error("cannot get certificate subject");
-	if ((i = X509_NAME_get_index_by_NID(subj, NID_commonName, -1)) < 0 ||
-	    (cname_entry = X509_NAME_get_entry(subj, i)) == NULL ||
-	    (cname = X509_NAME_ENTRY_get_data(cname_entry)) == NULL)
-		return error("cannot get certificate common name");
-	if (host_matches(hostname, cname))
-		return 0;
-	return error("certificate owner '%s' does not match hostname '%s'",
-		     ASN1_STRING_get0_data(cname), hostname);
-}
-
-static int ssl_socket_connect(struct imap_socket *sock,
-			      const struct imap_server_conf *cfg,
-			      int use_tls_only)
-{
-#if (OPENSSL_VERSION_NUMBER >= 0x10000000L)
-	const SSL_METHOD *meth;
-#else
-	SSL_METHOD *meth;
-#endif
-	SSL_CTX *ctx;
-	int ret;
-	X509 *cert;
-
-	SSL_library_init();
-	SSL_load_error_strings();
-
-	meth = SSLv23_method();
-	if (!meth) {
-		ssl_socket_perror("SSLv23_method");
-		return -1;
-	}
-
-	ctx = SSL_CTX_new(meth);
-	if (!ctx) {
-		ssl_socket_perror("SSL_CTX_new");
-		return -1;
-	}
-
-	if (use_tls_only)
-		SSL_CTX_set_options(ctx, SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3);
-
-	if (cfg->ssl_verify)
-		SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
-
-	if (!SSL_CTX_set_default_verify_paths(ctx)) {
-		ssl_socket_perror("SSL_CTX_set_default_verify_paths");
-		return -1;
-	}
-	sock->ssl = SSL_new(ctx);
-	if (!sock->ssl) {
-		ssl_socket_perror("SSL_new");
-		return -1;
-	}
-	if (!SSL_set_rfd(sock->ssl, sock->fd[0])) {
-		ssl_socket_perror("SSL_set_rfd");
-		return -1;
-	}
-	if (!SSL_set_wfd(sock->ssl, sock->fd[1])) {
-		ssl_socket_perror("SSL_set_wfd");
-		return -1;
-	}
-
-#ifdef SSL_CTRL_SET_TLSEXT_HOSTNAME
-	/*
-	 * SNI (RFC4366)
-	 * OpenSSL does not document this function, but the implementation
-	 * returns 1 on success, 0 on failure after calling SSLerr().
-	 */
-	ret = SSL_set_tlsext_host_name(sock->ssl, cfg->host);
-	if (ret != 1)
-		warning("SSL_set_tlsext_host_name(%s) failed.", cfg->host);
-#endif
-
-	ret = SSL_connect(sock->ssl);
-	if (ret <= 0) {
-		socket_perror("SSL_connect", sock, ret);
-		return -1;
-	}
-
-	if (cfg->ssl_verify) {
-		/* make sure the hostname matches that of the certificate */
-		cert = SSL_get_peer_certificate(sock->ssl);
-		if (!cert)
-			return error("unable to get peer certificate.");
-		if (SSL_get_verify_result(sock->ssl) != X509_V_OK)
-			return error("unable to verify peer certificate");
-		if (verify_hostname(cert, cfg->host) < 0)
-			return -1;
-	}
-
-	return 0;
-}
-#endif
-
 static int socket_read(struct imap_socket *sock, char *buf, int len)
 {
 	ssize_t n;
-#ifndef NO_OPENSSL
-	if (sock->ssl)
-		n = SSL_read(sock->ssl, buf, len);
-	else
-#endif
 		n = xread(sock->fd[0], buf, len);
 	if (n <= 0) {
 		socket_perror("read", sock, n);
@@ -387,11 +199,6 @@ static int socket_read(struct imap_socket *sock, char *buf, int len)
 static int socket_write(struct imap_socket *sock, const char *buf, int len)
 {
 	int n;
-#ifndef NO_OPENSSL
-	if (sock->ssl)
-		n = SSL_write(sock->ssl, buf, len);
-	else
-#endif
 		n = write_in_full(sock->fd[1], buf, len);
 	if (n != len) {
 		socket_perror("write", sock, n);
@@ -404,12 +211,6 @@ static int socket_write(struct imap_socket *sock, const char *buf, int len)
 
 static void socket_shutdown(struct imap_socket *sock)
 {
-#ifndef NO_OPENSSL
-	if (sock->ssl) {
-		SSL_shutdown(sock->ssl);
-		SSL_free(sock->ssl);
-	}
-#endif
 	close(sock->fd[0]);
 	close(sock->fd[1]);
 }
@@ -867,232 +668,10 @@ static void imap_close_store(struct imap_store *ctx)
 	free(ctx);
 }
 
-#ifndef NO_OPENSSL
-
-/*
- * hexchar() and cram() functions are based on the code from the isync
- * project (https://isync.sourceforge.io/).
- */
-static char hexchar(unsigned int b)
-{
-	return b < 10 ? '0' + b : 'a' + (b - 10);
-}
-
-#define ENCODED_SIZE(n) (4 * DIV_ROUND_UP((n), 3))
-static char *plain_base64(const char *user, const char *pass)
-{
-	struct strbuf raw = STRBUF_INIT;
-	int b64_len;
-	char *b64;
-
-	/*
-	 * Compose the PLAIN string
-	 *
-	 * The username and password are combined to one string and base64 encoded.
-	 * "\0user\0pass"
-	 *
-	 * The method has been described in RFC4616.
-	 *
-	 * https://datatracker.ietf.org/doc/html/rfc4616
-	 */
-	strbuf_addch(&raw, '\0');
-	strbuf_addstr(&raw, user);
-	strbuf_addch(&raw, '\0');
-	strbuf_addstr(&raw, pass);
-
-	b64 = xmallocz(ENCODED_SIZE(raw.len));
-	b64_len = EVP_EncodeBlock((unsigned char *)b64, (unsigned char *)raw.buf, raw.len);
-	strbuf_release(&raw);
-
-	if (b64_len < 0) {
-		free(b64);
-		return NULL;
-	}
-	return b64;
-}
-
-static char *cram(const char *challenge_64, const char *user, const char *pass)
-{
-	int i, resp_len, encoded_len, decoded_len;
-	unsigned char hash[16];
-	char hex[33];
-	char *response, *response_64, *challenge;
-
-	/*
-	 * length of challenge_64 (i.e. base-64 encoded string) is a good
-	 * enough upper bound for challenge (decoded result).
-	 */
-	encoded_len = strlen(challenge_64);
-	challenge = xmalloc(encoded_len);
-	decoded_len = EVP_DecodeBlock((unsigned char *)challenge,
-				      (unsigned char *)challenge_64, encoded_len);
-	if (decoded_len < 0)
-		die("invalid challenge %s", challenge_64);
-	if (!HMAC(EVP_md5(), pass, strlen(pass), (unsigned char *)challenge, decoded_len, hash, NULL))
-		die("HMAC error");
-
-	hex[32] = 0;
-	for (i = 0; i < 16; i++) {
-		hex[2 * i] = hexchar((hash[i] >> 4) & 0xf);
-		hex[2 * i + 1] = hexchar(hash[i] & 0xf);
-	}
-
-	/* response: "<user> <digest in hex>" */
-	response = xstrfmt("%s %s", user, hex);
-	resp_len = strlen(response);
-
-	response_64 = xmallocz(ENCODED_SIZE(resp_len));
-	encoded_len = EVP_EncodeBlock((unsigned char *)response_64,
-				      (unsigned char *)response, resp_len);
-	if (encoded_len < 0)
-		die("EVP_EncodeBlock error");
-	return (char *)response_64;
-}
-
-static char *oauthbearer_base64(const char *user, const char *access_token)
-{
-	int b64_len;
-	char *raw, *b64;
-
-	/*
-	 * Compose the OAUTHBEARER string
-	 *
-	 * "n,a=" {User} ",^Ahost=" {Host} "^Aport=" {Port} "^Aauth=Bearer " {Access Token} "^A^A
-	 *
-	 * The first part `n,a=" {User} ",` is the gs2 header described in RFC5801.
-	 * * gs2-cb-flag `n` -> client does not support CB
-	 * * gs2-authzid `a=" {User} "`
-	 *
-	 * The second part are key value pairs containing host, port and auth as
-	 * described in RFC7628.
-	 *
-	 * https://datatracker.ietf.org/doc/html/rfc5801
-	 * https://datatracker.ietf.org/doc/html/rfc7628
-	 */
-	raw = xstrfmt("n,a=%s,\001auth=Bearer %s\001\001", user, access_token);
-
-	/* Base64 encode */
-	b64 = xmallocz(ENCODED_SIZE(strlen(raw)));
-	b64_len = EVP_EncodeBlock((unsigned char *)b64, (unsigned char *)raw, strlen(raw));
-	free(raw);
-
-	if (b64_len < 0) {
-		free(b64);
-		return NULL;
-	}
-	return b64;
-}
-
-static char *xoauth2_base64(const char *user, const char *access_token)
-{
-	int b64_len;
-	char *raw, *b64;
-
-	/*
-	 * Compose the XOAUTH2 string
-	 * "user=" {User} "^Aauth=Bearer " {Access Token} "^A^A"
-	 * https://developers.google.com/workspace/gmail/imap/xoauth2-protocol#initial_client_response
-	 */
-	raw = xstrfmt("user=%s\001auth=Bearer %s\001\001", user, access_token);
-
-	/* Base64 encode */
-	b64 = xmallocz(ENCODED_SIZE(strlen(raw)));
-	b64_len = EVP_EncodeBlock((unsigned char *)b64, (unsigned char *)raw, strlen(raw));
-	free(raw);
-
-	if (b64_len < 0) {
-		free(b64);
-		return NULL;
-	}
-	return b64;
-}
-
-static int auth_plain(struct imap_store *ctx, const char *prompt UNUSED)
-{
-	int ret;
-	char *b64;
-
-	b64 = plain_base64(ctx->cfg->user, ctx->cfg->pass);
-	if (!b64)
-		return error("PLAIN: base64 encoding failed");
-
-	/* Send the base64-encoded response */
-	ret = socket_write(&ctx->imap->buf.sock, b64, strlen(b64));
-	if (ret != (int)strlen(b64)) {
-		free(b64);
-		return error("IMAP error: sending PLAIN response failed");
-	}
-
-	free(b64);
-	return 0;
-}
-
-static int auth_cram_md5(struct imap_store *ctx, const char *prompt)
-{
-	int ret;
-	char *response;
-
-	response = cram(prompt, ctx->cfg->user, ctx->cfg->pass);
-
-	ret = socket_write(&ctx->imap->buf.sock, response, strlen(response));
-	if (ret != strlen(response)) {
-		free(response);
-		return error("IMAP error: sending CRAM-MD5 response failed");
-	}
-
-	free(response);
-
-	return 0;
-}
-
-static int auth_oauthbearer(struct imap_store *ctx, const char *prompt UNUSED)
-{
-	int ret;
-	char *b64;
-
-	b64 = oauthbearer_base64(ctx->cfg->user, ctx->cfg->pass);
-	if (!b64)
-		return error("OAUTHBEARER: base64 encoding failed");
-
-	/* Send the base64-encoded response */
-	ret = socket_write(&ctx->imap->buf.sock, b64, strlen(b64));
-	if (ret != (int)strlen(b64)) {
-		free(b64);
-		return error("IMAP error: sending OAUTHBEARER response failed");
-	}
-
-	free(b64);
-	return 0;
-}
-
-static int auth_xoauth2(struct imap_store *ctx, const char *prompt UNUSED)
-{
-	int ret;
-	char *b64;
-
-	b64 = xoauth2_base64(ctx->cfg->user, ctx->cfg->pass);
-	if (!b64)
-		return error("XOAUTH2: base64 encoding failed");
-
-	/* Send the base64-encoded response */
-	ret = socket_write(&ctx->imap->buf.sock, b64, strlen(b64));
-	if (ret != (int)strlen(b64)) {
-		free(b64);
-		return error("IMAP error: sending XOAUTH2 response failed");
-	}
-
-	free(b64);
-	return 0;
-}
-
-#else
-
 #define auth_plain NULL
 #define auth_cram_md5 NULL
 #define auth_oauthbearer NULL
 #define auth_xoauth2 NULL
-
-#endif
 
 static void server_fill_credential(struct imap_server_conf *srvc, struct credential *cred)
 {
@@ -1147,12 +726,13 @@ static int try_auth_method(struct imap_server_conf *srvc,
 
 static struct imap_store *imap_open_store(struct imap_server_conf *srvc, const char *folder)
 {
-	struct credential cred = CREDENTIAL_INIT;
+	struct credential cred;
 	struct imap_store *ctx;
 	struct imap *imap;
 	char *arg, *rsp;
 	int s = -1, preauth;
 
+	credential_init(&cred);
 	CALLOC_ARRAY(ctx, 1);
 
 	ctx->cfg = srvc;
@@ -1179,48 +759,6 @@ static struct imap_store *imap_open_store(struct imap_server_conf *srvc, const c
 
 		imap_info("OK\n");
 	} else {
-#ifndef NO_IPV6
-		struct addrinfo hints, *ai0, *ai;
-		int gai;
-		char portstr[6];
-
-		xsnprintf(portstr, sizeof(portstr), "%d", srvc->port);
-
-		memset(&hints, 0, sizeof(hints));
-		hints.ai_socktype = SOCK_STREAM;
-		hints.ai_protocol = IPPROTO_TCP;
-
-		imap_info("Resolving %s... ", srvc->host);
-		gai = getaddrinfo(srvc->host, portstr, &hints, &ai);
-		if (gai) {
-			fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(gai));
-			goto bail;
-		}
-		imap_info("OK\n");
-
-		for (ai0 = ai; ai; ai = ai->ai_next) {
-			char addr[NI_MAXHOST];
-
-			s = socket(ai->ai_family, ai->ai_socktype,
-				   ai->ai_protocol);
-			if (s < 0)
-				continue;
-
-			getnameinfo(ai->ai_addr, ai->ai_addrlen, addr,
-				    sizeof(addr), NULL, 0, NI_NUMERICHOST);
-			imap_info("Connecting to [%s]:%s... ", addr, portstr);
-
-			if (connect(s, ai->ai_addr, ai->ai_addrlen) < 0) {
-				close(s);
-				s = -1;
-				perror("connect");
-				continue;
-			}
-
-			break;
-		}
-		freeaddrinfo(ai0);
-#else /* NO_IPV6 */
 		struct hostent *he;
 		struct sockaddr_in addr;
 
@@ -1246,7 +784,6 @@ static struct imap_store *imap_open_store(struct imap_server_conf *srvc, const c
 			s = -1;
 			perror("connect");
 		}
-#endif
 		if (s < 0) {
 			fputs("error: unable to connect to server\n", stderr);
 			goto bail;
@@ -1285,17 +822,6 @@ static struct imap_store *imap_open_store(struct imap_server_conf *srvc, const c
 		goto bail;
 
 	if (!preauth) {
-#ifndef NO_OPENSSL
-		if (!srvc->use_ssl && CAP(STARTTLS)) {
-			if (imap_exec(ctx, NULL, "STARTTLS") != RESP_OK)
-				goto bail;
-			if (ssl_socket_connect(&imap->buf.sock, srvc, 1))
-				goto bail;
-			/* capabilities may have changed, so get the new capabilities */
-			if (imap_exec(ctx, NULL, "CAPABILITY") != RESP_OK)
-				goto bail;
-		}
-#endif
 		imap_info("Logging in...\n");
 		server_fill_credential(srvc, &cred);
 
@@ -1628,179 +1154,6 @@ static int list_imap_folders(struct imap_server_conf *server)
 	return 0;
 }
 
-#ifdef USE_CURL_FOR_IMAP_SEND
-static CURL *setup_curl(struct imap_server_conf *srvc, struct credential *cred)
-{
-	CURL *curl;
-	struct strbuf path = STRBUF_INIT;
-	char *uri_encoded_folder;
-
-	if (curl_global_init(CURL_GLOBAL_ALL) != CURLE_OK)
-		die("curl_global_init failed");
-
-	curl = curl_easy_init();
-
-	if (!curl)
-		die("curl_easy_init failed");
-
-	server_fill_credential(srvc, cred);
-	curl_easy_setopt(curl, CURLOPT_USERNAME, srvc->user);
-
-	/*
-	 * Use CURLOPT_PASSWORD irrespective of whether there is
-	 * an auth method specified or not, unless it's OAuth2.0,
-	 * where we use CURLOPT_XOAUTH2_BEARER.
-	 */
-	if (!srvc->auth_method ||
-	    (strcmp(srvc->auth_method, "XOAUTH2") &&
-	    strcmp(srvc->auth_method, "OAUTHBEARER")))
-		curl_easy_setopt(curl, CURLOPT_PASSWORD, srvc->pass);
-
-	strbuf_addstr(&path, srvc->use_ssl ? "imaps://" : "imap://");
-	strbuf_addstr(&path, srvc->host);
-	if (!path.len || path.buf[path.len - 1] != '/')
-		strbuf_addch(&path, '/');
-
-	if (!list_folders) {
-		uri_encoded_folder = curl_easy_escape(curl, srvc->folder, 0);
-		if (!uri_encoded_folder)
-			die("failed to encode server folder");
-		strbuf_addstr(&path, uri_encoded_folder);
-		curl_free(uri_encoded_folder);
-	}
-
-	curl_easy_setopt(curl, CURLOPT_URL, path.buf);
-	strbuf_release(&path);
-	curl_easy_setopt(curl, CURLOPT_PORT, (long)srvc->port);
-
-	if (srvc->auth_method) {
-		if (!strcmp(srvc->auth_method, "XOAUTH2") ||
-		    !strcmp(srvc->auth_method, "OAUTHBEARER")) {
-
-			/*
-			 * While CURLOPT_XOAUTH2_BEARER looks as if it only supports XOAUTH2,
-			 * upon debugging, it has been found that it is capable of detecting
-			 * the best option out of OAUTHBEARER and XOAUTH2.
-			 */
-			curl_easy_setopt(curl, CURLOPT_XOAUTH2_BEARER, srvc->pass);
-		} else {
-			struct strbuf auth = STRBUF_INIT;
-			strbuf_addstr(&auth, "AUTH=");
-			strbuf_addstr(&auth, srvc->auth_method);
-			curl_easy_setopt(curl, CURLOPT_LOGIN_OPTIONS, auth.buf);
-			strbuf_release(&auth);
-		}
-	}
-
-	if (!srvc->use_ssl)
-		curl_easy_setopt(curl, CURLOPT_USE_SSL, (long)CURLUSESSL_TRY);
-
-	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, (long)srvc->ssl_verify);
-	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, (long)srvc->ssl_verify);
-
-	if (0 < verbosity || getenv("GIT_CURL_VERBOSE"))
-		http_trace_curl_no_data();
-	setup_curl_trace(curl);
-
-	return curl;
-}
-
-static int curl_append_msgs_to_imap(struct imap_server_conf *server,
-				    struct strbuf* all_msgs, int total)
-{
-	int ofs = 0;
-	int n = 0;
-	struct buffer msgbuf = { STRBUF_INIT, 0 };
-	CURL *curl;
-	CURLcode res = CURLE_OK;
-	struct credential cred = CREDENTIAL_INIT;
-
-	curl = setup_curl(server, &cred);
-
-	curl_easy_setopt(curl, CURLOPT_READFUNCTION, fread_buffer);
-	curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
-
-	curl_easy_setopt(curl, CURLOPT_READDATA, &msgbuf);
-
-	if (opt_draft) {
-#ifdef GIT_CURL_HAVE_CURLOPT_UPLOAD_FLAGS
-		curl_easy_setopt(curl, CURLOPT_UPLOAD_FLAGS, CURLULFLAG_DRAFT);
-#else
-		warning("--draft requires libcurl 8.13.0 or later");
-#endif
-	}
-	fprintf(stderr, "Sending %d message%s to %s folder...\n",
-		total, (total != 1) ? "s" : "", server->folder);
-	while (1) {
-		unsigned percent = n * 100 / total;
-		int prev_len;
-
-		fprintf(stderr, "%4u%% (%d/%d) done\r", percent, n, total);
-
-		prev_len = msgbuf.buf.len;
-		if (!split_msg(all_msgs, &msgbuf.buf, &ofs))
-			break;
-		if (server->use_html)
-			wrap_in_html(&msgbuf.buf);
-		lf_to_crlf(&msgbuf.buf);
-
-		curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE,
-				 cast_size_t_to_curl_off_t(msgbuf.buf.len-prev_len));
-
-		res = curl_easy_perform(curl);
-
-		if(res != CURLE_OK) {
-			fprintf(stderr, "curl_easy_perform() failed: %s\n",
-					curl_easy_strerror(res));
-			break;
-		}
-
-		n++;
-	}
-	fprintf(stderr, "\n");
-
-	curl_easy_cleanup(curl);
-	curl_global_cleanup();
-	strbuf_release(&msgbuf.buf);
-
-	if (cred.username) {
-		if (res == CURLE_OK)
-			credential_approve(the_repository, &cred);
-		else if (res == CURLE_LOGIN_DENIED)
-			credential_reject(the_repository, &cred);
-	}
-
-	credential_clear(&cred);
-
-	return res != CURLE_OK;
-}
-
-static int curl_list_imap_folders(struct imap_server_conf *server)
-{
-	CURL *curl;
-	CURLcode res = CURLE_OK;
-	struct credential cred = CREDENTIAL_INIT;
-
-	fprintf(stderr, "Fetching the list of available folders...\n");
-	curl = setup_curl(server, &cred);
-	res = curl_easy_perform(curl);
-
-	curl_easy_cleanup(curl);
-	curl_global_cleanup();
-
-	if (cred.username) {
-		if (res == CURLE_OK)
-			credential_approve(the_repository, &cred);
-		else if (res == CURLE_LOGIN_DENIED)
-			credential_reject(the_repository, &cred);
-	}
-
-	credential_clear(&cred);
-
-	return res != CURLE_OK;
-}
-#endif
-
 int cmd_main(int argc, const char **argv)
 {
 	struct imap_server_conf server = {
@@ -1824,17 +1177,10 @@ int cmd_main(int argc, const char **argv)
 	if (argc)
 		usage_with_options(imap_send_usage, imap_send_options);
 
-#ifndef USE_CURL_FOR_IMAP_SEND
 	if (use_curl) {
 		warning("--curl not supported in this build");
 		use_curl = 0;
 	}
-#elif defined(NO_OPENSSL)
-	if (!use_curl) {
-		warning("--no-curl not supported in this build");
-		use_curl = 1;
-	}
-#endif
 
 	if (!server.port)
 		server.port = server.use_ssl ? 993 : 143;
@@ -1853,10 +1199,6 @@ int cmd_main(int argc, const char **argv)
 	if (list_folders) {
 		if (server.tunnel)
 			ret = list_imap_folders(&server);
-#ifdef USE_CURL_FOR_IMAP_SEND
-		else if (use_curl)
-			ret = curl_list_imap_folders(&server);
-#endif
 		else
 			ret = list_imap_folders(&server);
 		goto out;
@@ -1894,10 +1236,6 @@ int cmd_main(int argc, const char **argv)
 
 	if (server.tunnel)
 		ret = append_msgs_to_imap(&server, &all_msgs, total);
-#ifdef USE_CURL_FOR_IMAP_SEND
-	else if (use_curl)
-		ret = curl_append_msgs_to_imap(&server, &all_msgs, total);
-#endif
 	else
 		ret = append_msgs_to_imap(&server, &all_msgs, total);
 

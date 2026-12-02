@@ -48,49 +48,11 @@ uint64_t block_source_size(struct reftable_block_source *source)
 	return source->ops->size(source->arg);
 }
 
-static void reftable_buf_release_data(void *b REFTABLE_UNUSED, struct reftable_block_data *dest)
-{
-	if (dest->len)
-		memset(dest->data, 0xff, dest->len);
-	reftable_free(dest->data);
-}
 
-static void reftable_buf_close(void *b REFTABLE_UNUSED)
-{
-}
 
-static ssize_t reftable_buf_read_data(void *v, struct reftable_block_data *dest,
-				      uint64_t off, uint32_t size)
-{
-	struct reftable_buf *b = v;
-	assert(off + size <= b->len);
-	REFTABLE_CALLOC_ARRAY(dest->data, size);
-	if (!dest->data)
-		return -1;
-	memcpy(dest->data, b->buf + off, size);
-	dest->len = size;
-	return size;
-}
 
-static uint64_t reftable_buf_size(void *b)
-{
-	return ((struct reftable_buf *)b)->len;
-}
 
-static struct reftable_block_source_vtable reftable_buf_vtable = {
-	.size = &reftable_buf_size,
-	.read_data = &reftable_buf_read_data,
-	.release_data = &reftable_buf_release_data,
-	.close = &reftable_buf_close,
-};
 
-void block_source_from_buf(struct reftable_block_source *bs,
-			   struct reftable_buf *buf)
-{
-	assert(!bs->ops);
-	bs->ops = &reftable_buf_vtable;
-	bs->arg = buf;
-}
 
 struct file_block_source {
 	struct reftable_mmap mmap;

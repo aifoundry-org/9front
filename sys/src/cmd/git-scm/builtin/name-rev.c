@@ -641,9 +641,7 @@ int cmd_name_rev(int argc,
 	struct mem_pool string_pool;
 	struct object_array revs = OBJECT_ARRAY_INIT;
 
-#ifndef WITH_BREAKING_CHANGES
 	int transform_stdin = 0;
-#endif
 	int all = 0, annotate_stdin = 0, allow_undefined = 1, always = 0, peel_tag = 0;
 	struct name_ref_data data = { 0, 0, STRING_LIST_INIT_NODUP, STRING_LIST_INIT_NODUP };
 	struct command cmd;
@@ -656,13 +654,11 @@ int cmd_name_rev(int argc,
 				N_("ignore refs matching <pattern>")),
 		OPT_GROUP(""),
 		OPT_BOOL(0, "all", &all, N_("list all commits reachable from all refs")),
-#ifndef WITH_BREAKING_CHANGES
 		OPT_BOOL_F(0,
 			   "stdin",
 			   &transform_stdin,
 			   N_("deprecated: use --annotate-stdin instead"),
 			   PARSE_OPT_HIDDEN),
-#endif /* WITH_BREAKING_CHANGES */
 		OPT_BOOL(0, "annotate-stdin", &annotate_stdin, N_("annotate text from stdin")),
 		OPT_BOOL(0, "undefined", &allow_undefined, N_("allow to print `undefined` names (default)")),
 		OPT_BOOL(0, "always", &always,
@@ -678,14 +674,12 @@ int cmd_name_rev(int argc,
 	argc = parse_options(argc, argv, prefix, opts, name_rev_usage, 0);
 	init_name_rev_command(&cmd, data.name_only);
 
-#ifndef WITH_BREAKING_CHANGES
 	if (transform_stdin) {
 		warning("--stdin is deprecated. Please use --annotate-stdin instead, "
 					"which is functionally equivalent.\n"
 					"This option will be removed in a future release.");
 		annotate_stdin = 1;
 	}
-#endif
 
 	if (all + annotate_stdin + !!argc > 1) {
 		error("Specify either a list, or --all, not both!");
@@ -820,7 +814,7 @@ int cmd_format_rev(int argc,
 	char output_terminator;
 	strbuf_getline_fn getline_fn;
 	struct display_notes_opt format_notes_opt;
-	struct rev_info format_rev = REV_INFO_INIT;
+	struct rev_info format_rev;
 	struct pretty_format format_pp = { 0 };
 	struct string_list notes = STRING_LIST_INIT_NODUP;
 	struct strbuf scratch_buf = STRBUF_INIT;
@@ -842,6 +836,7 @@ int cmd_format_rev(int argc,
 		OPT_END(),
 	};
 
+	rev_info_init(&format_rev);
 	argc = parse_options(argc, argv, prefix, opts, format_rev_usage, 0);
 
 	if (argc > 0) {

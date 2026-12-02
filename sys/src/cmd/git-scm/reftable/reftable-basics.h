@@ -32,8 +32,5 @@ enum reftable_hash {
 #define REFTABLE_HASH_SIZE_SHA256 32
 #define REFTABLE_HASH_SIZE_MAX    REFTABLE_HASH_SIZE_SHA256
 
-/* Overrides the functions to use for memory management. */
-void reftable_set_alloc(void *(*malloc)(size_t),
-			void *(*realloc)(void *, size_t), void (*free)(void *));
 
 #endif

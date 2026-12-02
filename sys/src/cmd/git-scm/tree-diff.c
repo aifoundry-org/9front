@@ -612,17 +612,6 @@ static void try_to_follow_renames(const struct object_id *old_oid,
 	 * supported.
 	 */
 	GUARD_PATHSPEC(&opt->pathspec, PATHSPEC_FROMTOP | PATHSPEC_LITERAL);
-#if 0
-	/*
-	 * We should reject wildcards as well. Unfortunately we
-	 * haven't got a reliable way to detect that 'foo\*bar' in
-	 * fact has no wildcards. nowildcard_len is merely a hint for
-	 * optimization. Let it slip for now until wildmatch is taught
-	 * about dry-run mode and returns wildcard info.
-	 */
-	if (opt->pathspec.has_wildcard)
-		BUG("wildcards are not supported");
-#endif
 
 	/* Remove the file creation entry from the diff queue, and remember it */
 	choice = q->queue[0];

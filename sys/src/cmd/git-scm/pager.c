@@ -10,10 +10,6 @@
 
 int pager_use_color = 1;
 
-#ifndef DEFAULT_PAGER
-#define DEFAULT_PAGER "less"
-#endif
-
 static struct child_process pager_process;
 static int old_fd1 = -1, old_fd2 = -1;
 
@@ -228,15 +224,6 @@ int term_columns(void)
 		term_columns_at_startup = n_cols;
 		term_columns_guessed = 0;
 	}
-#ifdef TIOCGWINSZ
-	else {
-		struct winsize ws;
-		if (!ioctl(1, TIOCGWINSZ, &ws) && ws.ws_col) {
-			term_columns_at_startup = ws.ws_col;
-			term_columns_guessed = 0;
-		}
-	}
-#endif
 
 	return term_columns_at_startup;
 }

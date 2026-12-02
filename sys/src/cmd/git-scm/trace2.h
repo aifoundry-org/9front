@@ -105,7 +105,6 @@ void trace2_cmd_start_fl(const char *file, int line, const char **argv);
  */
 void trace2_cmd_exit_fl(const char *file, int line, int code);
 
-#define trace2_cmd_exit(code) (trace2_cmd_exit_fl(__FILE__, __LINE__, (code)))
 
 /*
  * Emit an 'error' event.
@@ -118,25 +117,9 @@ void trace2_cmd_error_va_fl(const char *file, int line, const char *fmt,
 #define trace2_cmd_error_va(fmt, ap) \
 	trace2_cmd_error_va_fl(__FILE__, __LINE__, (fmt), (ap))
 
-/*
- * Emit a 'pathname' event with the canonical pathname of the current process
- * This gives post-processors a simple field to identify the command without
- * having to parse the argv.  For example, to distinguish invocations from
- * installed versus debug executables.
- */
-void trace2_cmd_path_fl(const char *file, int line, const char *pathname);
 
-#define trace2_cmd_path(p) trace2_cmd_path_fl(__FILE__, __LINE__, (p))
 
-/*
- * Emit an 'ancestry' event with the process name of the current process's
- * parent process.
- * This gives post-processors a way to determine what invoked the command and
- * learn more about usage patterns.
- */
-void trace2_cmd_ancestry_fl(const char *file, int line, const char **parent_names);
 
-#define trace2_cmd_ancestry(v) trace2_cmd_ancestry_fl(__FILE__, __LINE__, (v))
 
 /*
  * Emit a 'cmd_name' event with the canonical name of the command.
@@ -248,30 +231,7 @@ void trace2_child_exit_fl(const char *file, int line, struct child_process *cmd,
 #define trace2_child_exit(cmd, code) \
 	trace2_child_exit_fl(__FILE__, __LINE__, (cmd), (code))
 
-/**
- * Emits a "child_ready" message containing the "child-id" and a flag
- * indicating whether the child was considered "ready" when we
- * released it.
- *
- * This function should be called after starting a daemon process in
- * the background (and after giving it sufficient time to boot
- * up) to indicate that we no longer control or own it.
- *
- * The "ready" argument should contain one of { "ready", "timeout",
- * "error" } to indicate the state of the running daemon when we
- * released it.
- *
- * If the daemon process fails to start or it exits or is terminated
- * while we are still waiting for it, the caller should emit a
- * regular "child_exit" to report the normal process exit information.
- *
- */
-void trace2_child_ready_fl(const char *file, int line,
-			   struct child_process *cmd,
-			   const char *ready);
 
-#define trace2_child_ready(cmd, ready) \
-	trace2_child_ready_fl(__FILE__, __LINE__, (cmd), (ready))
 
 /**
  * Emit an 'exec' event prior to calling one of exec(), execv(),
@@ -301,29 +261,9 @@ void trace2_exec_result_fl(const char *file, int line, int exec_id, int code);
 #define trace2_exec_result(id, code) \
 	trace2_exec_result_fl(__FILE__, __LINE__, (id), (code))
 
-/*
- * Emit a 'thread_start' event.  This must be called from inside the
- * thread-proc to allow the thread to create its own thread-local
- * storage.
- *
- * The thread base name should be descriptive, like "preload_index" or
- * taken from the thread-proc function.  A unique thread name will be
- * created from the given base name and the thread id automatically.
- */
-void trace2_thread_start_fl(const char *file, int line,
-			    const char *thread_base_name);
 
-#define trace2_thread_start(thread_base_name) \
-	trace2_thread_start_fl(__FILE__, __LINE__, (thread_base_name))
 
-/*
- * Emit a 'thread_exit' event.  This must be called from inside the
- * thread-proc so that the thread can access and clean up its
- * thread-local storage.
- */
-void trace2_thread_exit_fl(const char *file, int line);
 
-#define trace2_thread_exit() trace2_thread_exit_fl(__FILE__, __LINE__)
 
 struct key_value_info;
 /*
@@ -337,8 +277,6 @@ struct key_value_info;
 void trace2_def_param_fl(const char *file, int line, const char *param,
 			 const char *value, const struct key_value_info *kvi);
 
-#define trace2_def_param(param, value, kvi) \
-	trace2_def_param_fl(__FILE__, __LINE__, (param), (value), (kvi))
 
 /*
  * Tell trace2 about a newly instantiated repo object and assign
@@ -386,9 +324,6 @@ void trace2_region_enter_printf_va_fl(const char *file, int line,
 				      const struct repository *repo,
 				      const char *fmt, va_list ap);
 
-#define trace2_region_enter_printf_va(category, label, repo, fmt, ap)    \
-	trace2_region_enter_printf_va_fl(__FILE__, __LINE__, (category), \
-					 (label), (repo), (fmt), (ap))
 
 __attribute__((format (printf, 6, 7)))
 void trace2_region_enter_printf_fl(const char *file, int line,
@@ -423,9 +358,6 @@ void trace2_region_leave_printf_va_fl(const char *file, int line,
 				      const struct repository *repo,
 				      const char *fmt, va_list ap);
 
-#define trace2_region_leave_printf_va(category, label, repo, fmt, ap)    \
-	trace2_region_leave_printf_va_fl(__FILE__, __LINE__, (category), \
-					 (label), (repo), (fmt), (ap))
 
 void trace2_region_leave_printf_fl(const char *file, int line,
 				   const char *category, const char *label,
@@ -482,8 +414,6 @@ void trace2_data_json_fl(const char *file, int line, const char *category,
 void trace2_printf_va_fl(const char *file, int line, const char *fmt,
 			 va_list ap);
 
-#define trace2_printf_va(fmt, ap) \
-	trace2_printf_va_fl(__FILE__, __LINE__, (fmt), (ap))
 
 void trace2_printf_fl(const char *file, int line, const char *fmt, ...);
 
@@ -515,21 +445,6 @@ enum trace2_timer_id {
 	TRACE2_NUMBER_OF_TIMERS
 };
 
-/*
- * Start/Stop the indicated stopwatch timer in the current thread.
- *
- * The time spent by the current thread between the _start and _stop
- * calls will be added to the thread's partial sum for this timer.
- *
- * Timer events are emitted at thread and program exit.
- *
- * Note: Since the stopwatch API routines do not generate individual
- * events, they do not take (file, line) arguments.  Similarly, the
- * category and timer name values are defined at compile-time in the
- * timer definitions array, so they are not needed here in the API.
- */
-void trace2_timer_start(enum trace2_timer_id tid);
-void trace2_timer_stop(enum trace2_timer_id tid);
 
 /*
  * Define the set of global counters.

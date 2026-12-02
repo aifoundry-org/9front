@@ -34,56 +34,7 @@ static struct tr2_timer_metadata tr2_timer_metadata[TRACE2_NUMBER_OF_TIMERS] = {
 	/* Add additional metadata before here. */
 };
 
-void tr2_start_timer(enum trace2_timer_id tid)
-{
-	struct tr2tls_thread_ctx *ctx = tr2tls_get_self();
-	struct tr2_timer *t = &ctx->timer_block.timer[tid];
 
-	t->recursion_count++;
-	if (t->recursion_count > 1)
-		return; /* ignore recursive starts */
-
-	t->start_ns = getnanotime();
-}
-
-void tr2_stop_timer(enum trace2_timer_id tid)
-{
-	struct tr2tls_thread_ctx *ctx = tr2tls_get_self();
-	struct tr2_timer *t = &ctx->timer_block.timer[tid];
-	uint64_t ns_now;
-	uint64_t ns_interval;
-
-	assert(t->recursion_count > 0);
-
-	t->recursion_count--;
-	if (t->recursion_count)
-		return; /* still in recursive call(s) */
-
-	ns_now = getnanotime();
-	ns_interval = ns_now - t->start_ns;
-
-	t->total_ns += ns_interval;
-
-	/*
-	 * min_ns was initialized to zero (in the xcalloc()) rather
-	 * than UINT_MAX when the block of timers was allocated,
-	 * so we should always set both the min_ns and max_ns values
-	 * the first time that the timer is used.
-	 */
-	if (!t->interval_count) {
-		t->min_ns = ns_interval;
-		t->max_ns = ns_interval;
-	} else {
-		t->min_ns = MY_MIN(ns_interval, t->min_ns);
-		t->max_ns = MY_MAX(ns_interval, t->max_ns);
-	}
-
-	t->interval_count++;
-
-	ctx->used_any_timer = 1;
-	if (tr2_timer_metadata[tid].want_per_thread_events)
-		ctx->used_any_per_thread_timer = 1;
-}
 
 void tr2_update_final_timers(void)
 {

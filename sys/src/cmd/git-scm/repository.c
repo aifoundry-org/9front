@@ -198,14 +198,8 @@ void repo_set_hash_algo(struct repository *repo, uint32_t hash_algo)
 
 void repo_set_compat_hash_algo(struct repository *repo MAYBE_UNUSED, uint32_t algo)
 {
-#ifdef WITH_RUST
-	if (hash_algo_by_ptr(repo->hash_algo) == algo)
-		BUG("hash_algo and compat_hash_algo match");
-	repo->compat_hash_algo = algo ? &hash_algos[algo] : NULL;
-#else
 	if (algo)
 		die(_("compatibility hash algorithm support requires Rust"));
-#endif
 }
 
 void repo_set_ref_storage_format(struct repository *repo,

@@ -1503,11 +1503,7 @@ static int allowed_bare_repo_cb(const char *key, const char *value,
 
 static enum allowed_bare_repo get_allowed_bare_repo(void)
 {
-#ifdef WITH_BREAKING_CHANGES
-	enum allowed_bare_repo result = ALLOWED_BARE_REPO_EXPLICIT;
-#else
 	enum allowed_bare_repo result = ALLOWED_BARE_REPO_ALL;
-#endif
 	git_protected_config(allowed_bare_repo_cb, &result);
 	return result;
 }
@@ -2210,40 +2206,8 @@ void sanitize_stdfds(void)
 
 int daemonize(void)
 {
-#ifdef NO_POSIX_GOODIES
 	errno = ENOSYS;
 	return -1;
-#else
-	pid_t parent_pid = getpid();
-	pid_t child_pid = fork();
-
-	switch (child_pid) {
-		case 0:
-			/*
-			 * We're in the child process, so we take ownership of
-			 * all tempfiles.
-			 */
-			reassign_tempfile_ownership(parent_pid, getpid());
-			break;
-		case -1:
-			die_errno(_("fork failed"));
-		default:
-			/*
-			 * We're in the parent process, so we drop ownership of
-			 * all tempfiles to prevent us from removing them upon
-			 * exit.
-			 */
-			reassign_tempfile_ownership(parent_pid, child_pid);
-			exit(0);
-	}
-	if (setsid() == -1)
-		die_errno(_("setsid failed"));
-	close(0);
-	close(1);
-	close(2);
-	sanitize_stdfds();
-	return 0;
-#endif
 }
 
 struct template_dir_cb_data {
@@ -2297,11 +2261,7 @@ const char *get_template_dir(const char *option_template)
 	return template_dir;
 }
 
-#ifdef NO_TRUSTABLE_FILEMODE
-#define TEST_FILEMODE 0
-#else
 #define TEST_FILEMODE 1
-#endif
 
 #define GIT_DEFAULT_HASH_ENVIRONMENT "GIT_DEFAULT_HASH"
 
@@ -2771,12 +2731,12 @@ static void repository_format_configure(struct repository_format *repo_fmt,
 	};
 	struct config_options opts = {
 		.respect_includes = 1,
-		.ignore_repo = 1,
-		.ignore_worktree = 1,
 	};
 	const char *ref_backend_uri;
 	const char *env;
 
+	opts.ignore_repo = 1;
+	opts.ignore_worktree = 1;
 	config_with_options(read_default_format_config, &cfg, NULL, NULL, &opts);
 
 	/*

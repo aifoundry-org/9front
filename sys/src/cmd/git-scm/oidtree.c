@@ -6,6 +6,14 @@
 #include "oidtree.h"
 #include "hash.h"
 
+/*
+ * The key is the hash followed by the algorithm; any padding the
+ * compiler adds after them is not initialized by oidcpy() and must
+ * not take part in the comparison.
+ */
+#define OIDTREE_KEYLEN (offsetof(struct object_id, algo) + \
+			sizeof(((struct object_id *)NULL)->algo))
+
 struct oidtree_node {
 	struct cb_node base;
 	struct object_id key;
@@ -49,7 +57,7 @@ void oidtree_insert(struct oidtree *ot, const struct object_id *oid,
 	 * that won't be freed until oidtree_clear.  Currently it's not
 	 * worth maintaining a free list
 	 */
-	node = cb_insert(&ot->tree, &on->base, sizeof(*oid));
+	node = cb_insert(&ot->tree, &on->base, OIDTREE_KEYLEN);
 	if (node) {
 		struct oidtree_node *preexisting = container_of(node, struct oidtree_node, base);
 		preexisting->data = data;
@@ -60,7 +68,7 @@ static struct oidtree_node *oidtree_lookup(struct oidtree *ot,
 					   const struct object_id *oid)
 {
 	struct object_id k;
-	size_t klen = sizeof(k);
+	size_t klen = OIDTREE_KEYLEN;
 	struct cb_node *node;
 
 	oidcpy(&k, oid);

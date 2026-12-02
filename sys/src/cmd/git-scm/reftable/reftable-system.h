@@ -8,7 +8,6 @@
  * header is expected to be changed by the individual project.
  */
 
-#define MINGW_DONT_HANDLE_IN_USE_ERROR
 #include "compat/posix.h"
 #include "compat/zlib-compat.h"
 

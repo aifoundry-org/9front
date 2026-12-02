@@ -151,12 +151,6 @@ struct tempfile *register_tempfile(const char *path);
 struct tempfile *mks_tempfile_sm(const char *filename_template,
 				 int suffixlen, int mode);
 
-/* See "mks_tempfile functions" above. */
-static inline struct tempfile *mks_tempfile_s(const char *filename_template,
-					      int suffixlen)
-{
-	return mks_tempfile_sm(filename_template, suffixlen, 0600);
-}
 
 /* See "mks_tempfile functions" above. */
 static inline struct tempfile *mks_tempfile_m(const char *filename_template, int mode)
@@ -174,18 +168,7 @@ static inline struct tempfile *mks_tempfile(const char *filename_template)
 struct tempfile *mks_tempfile_tsm(const char *filename_template,
 				  int suffixlen, int mode);
 
-/* See "mks_tempfile functions" above. */
-static inline struct tempfile *mks_tempfile_ts(const char *filename_template,
-					       int suffixlen)
-{
-	return mks_tempfile_tsm(filename_template, suffixlen, 0600);
-}
 
-/* See "mks_tempfile functions" above. */
-static inline struct tempfile *mks_tempfile_tm(const char *filename_template, int mode)
-{
-	return mks_tempfile_tsm(filename_template, 0, mode);
-}
 
 /* See "mks_tempfile functions" above. */
 static inline struct tempfile *mks_tempfile_t(const char *filename_template)
@@ -286,15 +269,5 @@ int delete_tempfile(struct tempfile **tempfile_p);
  */
 int rename_tempfile(struct tempfile **tempfile_p, const char *path);
 
-/*
- * Reassign ownership of all active tempfiles whose `owner` field matches
- * `from` to `to`.
- *
- * This is intended for use by `daemonize()`; after `fork(2)`-ing, the parent
- * transfers ownership to the daemonized child so that its atexit handler does
- * not unlink tempfiles that should outlive it, and the child claims the
- * inherited tempfiles so that they are cleaned up when the daemon exits.
- */
-void reassign_tempfile_ownership(pid_t from, pid_t to);
 
 #endif /* TEMPFILE_H */

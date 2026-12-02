@@ -615,11 +615,12 @@ void show_submodule_diff_summary(struct diff_options *o, const char *path,
 		struct object_id *one, struct object_id *two,
 		unsigned dirty_submodule)
 {
-	struct rev_info rev = REV_INFO_INIT;
+	struct rev_info rev;
 	struct commit *left = NULL, *right = NULL;
 	struct commit_list *merge_bases = NULL;
 	struct repository *sub;
 
+	rev_info_init(&rev);
 	sub = open_submodule(path);
 	show_submodule_header(o, path, one, two, dirty_submodule,
 			      sub, &left, &right, &merge_bases);

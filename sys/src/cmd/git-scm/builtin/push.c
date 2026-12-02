@@ -859,7 +859,7 @@ int cmd_push(int argc,
 			}
 
 			refspec_clear(&rs);
-			rs = (struct refspec) REFSPEC_INIT_PUSH(the_hash_algo);
+			refspec_init_push(&rs, the_hash_algo);
 
 			if (tags)
 				refspec_append(&rs, "refs/tags/*");

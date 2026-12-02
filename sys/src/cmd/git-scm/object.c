@@ -410,15 +410,6 @@ struct object_list *object_list_insert(struct object *item,
 	return new_list;
 }
 
-int object_list_contains(struct object_list *list, struct object *obj)
-{
-	while (list) {
-		if (list->item == obj)
-			return 1;
-		list = list->next;
-	}
-	return 0;
-}
 
 void object_list_free(struct object_list **list)
 {

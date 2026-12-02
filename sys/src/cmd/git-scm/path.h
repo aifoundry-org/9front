@@ -85,10 +85,6 @@ const char *repo_worktree_path_append(const struct repository *repo,
 				      struct strbuf *sb,
 				      const char *fmt, ...)
 	__attribute__((format (printf, 3, 4)));
-const char *repo_worktree_path_replace(const struct repository *repo,
-				       struct strbuf *sb,
-				       const char *fmt, ...)
-	__attribute__((format (printf, 3, 4)));
 
 /*
  * The `repo_submodule_path` family of functions will construct a path into a
@@ -101,16 +97,6 @@ char *repo_submodule_path(struct repository *repo,
 			  const char *path,
 			  const char *fmt, ...)
 	__attribute__((format (printf, 3, 4)));
-const char *repo_submodule_path_append(struct repository *repo,
-				       struct strbuf *sb,
-				       const char *path,
-				       const char *fmt, ...)
-	__attribute__((format (printf, 4, 5)));
-const char *repo_submodule_path_replace(struct repository *repo,
-					struct strbuf *sb,
-					const char *path,
-					const char *fmt, ...)
-	__attribute__((format (printf, 4, 5)));
 
 /*
  * Given a directory name 'dir' (not ending with a trailing '/'),
@@ -160,7 +146,6 @@ int normalize_path_copy(char *dst, const char *src);
  */
 int strbuf_normalize_path(struct strbuf *src);
 int longest_ancestor_length(const char *path, struct string_list *prefixes);
-char *strip_path_suffix(const char *path, const char *suffix);
 int daemon_avoid_alias(const char *path);
 
 /*
@@ -195,12 +180,6 @@ char *xdg_config_home_for(const char *subdir, const char *filename);
  */
 char *xdg_config_home(const char *filename);
 
-/**
- * Return a newly allocated string with the evaluation of
- * "$XDG_CACHE_HOME/git/$filename" if $XDG_CACHE_HOME is non-empty, otherwise
- * "$HOME/.cache/git/$filename". Return NULL upon error.
- */
-char *xdg_cache_home(const char *filename);
 
 /*
  * Create a directory and (if share is nonzero) adjust its permissions

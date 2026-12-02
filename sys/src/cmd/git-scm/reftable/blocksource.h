@@ -39,8 +39,5 @@ uint64_t block_source_size(struct reftable_block_source *source);
  */
 void block_source_release_data(struct reftable_block_data *data);
 
-/* Create an in-memory block source for reading reftables. */
-void block_source_from_buf(struct reftable_block_source *bs,
-			   struct reftable_buf *buf);
 
 #endif

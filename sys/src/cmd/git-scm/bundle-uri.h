@@ -108,7 +108,6 @@ int for_all_bundles_in_list(struct bundle_list *list,
 			    void *data);
 
 struct FILE;
-void print_bundle_list(FILE *fp, struct bundle_list *list);
 
 /**
  * A bundle URI may point to a bundle list where the key=value

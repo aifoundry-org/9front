@@ -507,17 +507,7 @@ int table_init_iter(struct reftable_table *t,
 	return 0;
 }
 
-int reftable_table_init_ref_iterator(struct reftable_table *t,
-				     struct reftable_iterator *it)
-{
-	return table_init_iter(t, it, REFTABLE_BLOCK_TYPE_REF);
-}
 
-int reftable_table_init_log_iterator(struct reftable_table *t,
-				     struct reftable_iterator *it)
-{
-	return table_init_iter(t, it, REFTABLE_BLOCK_TYPE_LOG);
-}
 
 int reftable_table_new(struct reftable_table **out,
 		       struct reftable_block_source *source, char const *name)
@@ -618,119 +608,8 @@ void reftable_table_decref(struct reftable_table *t)
 	reftable_free(t);
 }
 
-static int reftable_table_refs_for_indexed(struct reftable_table *t,
-					   struct reftable_iterator *it,
-					   uint8_t *oid)
-{
-	struct reftable_record want = {
-		.type = REFTABLE_BLOCK_TYPE_OBJ,
-		.u.obj = {
-			.hash_prefix = oid,
-			.hash_prefix_len = t->object_id_len,
-		},
-	};
-	struct reftable_iterator oit = { NULL };
-	struct reftable_record got = {
-		.type = REFTABLE_BLOCK_TYPE_OBJ,
-		.u.obj = { 0 },
-	};
-	int err = 0;
-	struct indexed_table_ref_iter *itr = NULL;
 
-	/* Look through the reverse index. */
-	err = table_init_iter(t, &oit, REFTABLE_BLOCK_TYPE_OBJ);
-	if (err < 0)
-		goto done;
 
-	err = iterator_seek(&oit, &want);
-	if (err != 0)
-		goto done;
-
-	/* read out the reftable_obj_record */
-	err = iterator_next(&oit, &got);
-	if (err < 0)
-		goto done;
-
-	if (err > 0 || memcmp(want.u.obj.hash_prefix, got.u.obj.hash_prefix,
-			      t->object_id_len)) {
-		/* didn't find it; return empty iterator */
-		iterator_set_empty(it);
-		err = 0;
-		goto done;
-	}
-
-	err = indexed_table_ref_iter_new(&itr, t, oid, hash_size(t->hash_id),
-					 got.u.obj.offsets,
-					 got.u.obj.offset_len);
-	if (err < 0)
-		goto done;
-	got.u.obj.offsets = NULL;
-	iterator_from_indexed_table_ref_iter(it, itr);
-
-done:
-	reftable_iterator_destroy(&oit);
-	reftable_record_release(&got);
-	return err;
-}
-
-static int reftable_table_refs_for_unindexed(struct reftable_table *t,
-					     struct reftable_iterator *it,
-					     uint8_t *oid)
-{
-	struct table_iter *ti;
-	struct filtering_ref_iterator *filter = NULL;
-	struct filtering_ref_iterator empty = FILTERING_REF_ITERATOR_INIT;
-	uint32_t oid_len = hash_size(t->hash_id);
-	int err;
-
-	REFTABLE_ALLOC_ARRAY(ti, 1);
-	if (!ti) {
-		err = REFTABLE_OUT_OF_MEMORY_ERROR;
-		goto out;
-	}
-
-	table_iter_init(ti, t);
-	err = table_iter_seek_start(ti, REFTABLE_BLOCK_TYPE_REF, 0);
-	if (err < 0)
-		goto out;
-
-	filter = reftable_malloc(sizeof(*filter));
-	if (!filter) {
-		err = REFTABLE_OUT_OF_MEMORY_ERROR;
-		goto out;
-	}
-	*filter = empty;
-
-	err = reftable_buf_add(&filter->oid, oid, oid_len);
-	if (err < 0)
-		goto out;
-
-	iterator_from_table_iter(&filter->it, ti);
-
-	iterator_from_filtering_ref_iterator(it, filter);
-
-	err = 0;
-
-out:
-	if (err < 0) {
-		if (ti)
-			table_iter_close(ti);
-		reftable_free(ti);
-		if (filter) {
-			reftable_buf_release(&filter->oid);
-			reftable_free(filter);
-		}
-	}
-	return err;
-}
-
-int reftable_table_refs_for(struct reftable_table *t,
-			    struct reftable_iterator *it, uint8_t *oid)
-{
-	if (t->obj_offsets.is_present)
-		return reftable_table_refs_for_indexed(t, it, oid);
-	return reftable_table_refs_for_unindexed(t, it, oid);
-}
 
 uint64_t reftable_table_max_update_index(struct reftable_table *t)
 {
@@ -742,49 +621,5 @@ uint64_t reftable_table_min_update_index(struct reftable_table *t)
 	return t->min_update_index;
 }
 
-int reftable_table_iterator_init(struct reftable_table_iterator *it,
-				 struct reftable_table *t)
-{
-	struct table_iter *ti;
-	int err;
 
-	REFTABLE_ALLOC_ARRAY(ti, 1);
-	if (!ti)
-		return REFTABLE_OUT_OF_MEMORY_ERROR;
 
-	err = table_iter_init(ti, t);
-	if (err < 0)
-		goto out;
-
-	it->iter_arg = ti;
-	err = 0;
-
-out:
-	if (err < 0)
-		reftable_free(ti);
-	return err;
-}
-
-void reftable_table_iterator_release(struct reftable_table_iterator *it)
-{
-	if (!it->iter_arg)
-		return;
-	table_iter_close(it->iter_arg);
-	reftable_free(it->iter_arg);
-	it->iter_arg = NULL;
-}
-
-int reftable_table_iterator_next(struct reftable_table_iterator *it,
-				 const struct reftable_block **out)
-{
-	struct table_iter *ti = it->iter_arg;
-	int err;
-
-	err = table_iter_next_block(ti);
-	if (err)
-		return err;
-
-	*out = &ti->block;
-
-	return 0;
-}

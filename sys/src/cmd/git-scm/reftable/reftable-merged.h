@@ -41,17 +41,11 @@ int reftable_merged_table_new(struct reftable_merged_table **dest,
 int reftable_merged_table_init_ref_iterator(struct reftable_merged_table *mt,
 					    struct reftable_iterator *it);
 
-/* Initialize a merged table iterator for reading logs. */
-int reftable_merged_table_init_log_iterator(struct reftable_merged_table *mt,
-					    struct reftable_iterator *it);
 
 /* returns the max update_index covered by this merged table. */
 uint64_t
 reftable_merged_table_max_update_index(struct reftable_merged_table *mt);
 
-/* returns the min update_index covered by this merged table. */
-uint64_t
-reftable_merged_table_min_update_index(struct reftable_merged_table *mt);
 
 /* releases memory for the merged_table */
 void reftable_merged_table_free(struct reftable_merged_table *m);

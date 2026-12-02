@@ -53,10 +53,6 @@ struct tr2tls_thread_ctx *tr2tls_create_self(const char *thread_base_name,
  */
 struct tr2tls_thread_ctx *tr2tls_get_self(void);
 
-/*
- * return true if the current thread is the main thread.
- */
-int tr2tls_is_main_thread(void);
 
 /*
  * Free the current thread's thread-local storage.

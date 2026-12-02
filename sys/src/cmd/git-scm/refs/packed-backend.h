@@ -27,7 +27,6 @@ struct ref_store *packed_ref_store_init(struct repository *repo,
 int packed_refs_lock(struct ref_store *ref_store, int flags, struct strbuf *err);
 
 void packed_refs_unlock(struct ref_store *ref_store);
-int packed_refs_is_locked(struct ref_store *ref_store);
 
 /*
  * Obtain the size of the `packed-refs` file. Reports `0` as size in case there

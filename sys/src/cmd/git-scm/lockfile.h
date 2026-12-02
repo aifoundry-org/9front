@@ -134,7 +134,6 @@ struct lock_file {
  * namespace collisions (e.g., refs "foo" and "foo~pid" cannot both exist).
  */
 #define LOCK_PID_INFIX "~pid"
-#define LOCK_PID_INFIX_LEN 4
 
 /* Maximum length for PID file content */
 #define LOCK_PID_MAXLEN 32
@@ -230,12 +229,6 @@ static inline int repo_hold_lock_file_for_update(struct repository *r,
 	return repo_hold_lock_file_for_update_timeout(r, lk, path, flags, 0);
 }
 
-static inline int hold_lock_file_for_update_mode(
-	struct lock_file *lk, const char *path,
-	int flags, int mode)
-{
-	return hold_lock_file_for_update_timeout_mode(lk, path, flags, 0, mode);
-}
 
 static inline int repo_hold_lock_file_for_update_mode(struct repository *r,
 						      struct lock_file *lk,

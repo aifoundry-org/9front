@@ -167,7 +167,6 @@ static enum ll_merge_result ll_union_merge(const struct ll_merge_driver *drv_unu
 
 #define LL_BINARY_MERGE 0
 #define LL_TEXT_MERGE 1
-#define LL_UNION_MERGE 2
 static struct ll_merge_driver ll_merge_drv[] = {
 	{ "binary", "built-in binary merge", ll_binary_merge },
 	{ "text", "built-in 3-way text merge", ll_xdl_merge },

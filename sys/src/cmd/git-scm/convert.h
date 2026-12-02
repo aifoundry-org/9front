@@ -30,11 +30,7 @@ enum eol {
 	EOL_UNSET,
 	EOL_CRLF,
 	EOL_LF,
-#ifdef NATIVE_CRLF
-	EOL_NATIVE = EOL_CRLF
-#else
 	EOL_NATIVE = EOL_LF
-#endif
 };
 
 enum ce_delay_state {
@@ -120,16 +116,6 @@ static inline int convert_to_working_tree(struct index_state *istate,
 	struct conv_attrs ca;
 	convert_attrs(istate, &ca, path);
 	return convert_to_working_tree_ca(&ca, path, src, len, dst, meta);
-}
-static inline int async_convert_to_working_tree(struct index_state *istate,
-						const char *path, const char *src,
-						size_t len, struct strbuf *dst,
-						const struct checkout_metadata *meta,
-						void *dco)
-{
-	struct conv_attrs ca;
-	convert_attrs(istate, &ca, path);
-	return async_convert_to_working_tree_ca(&ca, path, src, len, dst, meta, dco);
 }
 int async_query_available_blobs(const char *cmd,
 				struct string_list *available_paths);

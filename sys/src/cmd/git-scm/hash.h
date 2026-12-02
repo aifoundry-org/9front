@@ -1,76 +1,11 @@
 #ifndef HASH_H
 #define HASH_H
 
-#if defined(SHA1_APPLE)
-#define SHA1_BACKEND "SHA1_APPLE (No collision detection)"
-#include <CommonCrypto/CommonDigest.h>
-#elif defined(SHA1_OPENSSL)
-#  define SHA1_BACKEND "SHA1_OPENSSL (No collision detection)"
-#  include <openssl/sha.h>
-#  if defined(OPENSSL_API_LEVEL) && OPENSSL_API_LEVEL >= 3
-#    define SHA1_NEEDS_CLONE_HELPER
-#    include "sha1/openssl.h"
-#  endif
-#elif defined(SHA1_DC)
 #define SHA1_BACKEND "SHA1_DC"
 #include "sha1dc_git.h"
-#else /* SHA1_BLK */
-#define SHA1_BACKEND "SHA1_BLK (No collision detection)"
-#include "block-sha1/sha1.h"
-#endif
 
-#if defined(SHA1_APPLE_UNSAFE)
-#  define SHA1_UNSAFE_BACKEND "SHA1_APPLE_UNSAFE"
-#  include <CommonCrypto/CommonDigest.h>
-#  define platform_SHA_CTX_unsafe CC_SHA1_CTX
-#  define platform_SHA1_Init_unsafe CC_SHA1_Init
-#  define platform_SHA1_Update_unsafe CC_SHA1_Update
-#  define platform_SHA1_Final_unsafe CC_SHA1_Final
-#elif defined(SHA1_OPENSSL_UNSAFE)
-#  define SHA1_UNSAFE_BACKEND "SHA1_OPENSSL_UNSAFE"
-#  include <openssl/sha.h>
-#  if defined(OPENSSL_API_LEVEL) && OPENSSL_API_LEVEL >= 3
-#    define SHA1_NEEDS_CLONE_HELPER_UNSAFE
-#    include "sha1/openssl.h"
-#    define platform_SHA_CTX_unsafe openssl_SHA1_CTX
-#    define platform_SHA1_Init_unsafe openssl_SHA1_Init
-#    define platform_SHA1_Clone_unsafe openssl_SHA1_Clone
-#    define platform_SHA1_Update_unsafe openssl_SHA1_Update
-#    define platform_SHA1_Final_unsafe openssl_SHA1_Final
-#    define platform_SHA1_Discard_unsafe openssl_SHA1_Discard
-#  else
-#    define platform_SHA_CTX_unsafe SHA_CTX
-#    define platform_SHA1_Init_unsafe SHA1_Init
-#    define platform_SHA1_Update_unsafe SHA1_Update
-#    define platform_SHA1_Final_unsafe SHA1_Final
-#  endif
-#elif defined(SHA1_BLK_UNSAFE)
-#  define SHA1_UNSAFE_BACKEND "SHA1_BLK_UNSAFE"
-#  include "block-sha1/sha1.h"
-#  define platform_SHA_CTX_unsafe blk_SHA_CTX
-#  define platform_SHA1_Init_unsafe blk_SHA1_Init
-#  define platform_SHA1_Update_unsafe blk_SHA1_Update
-#  define platform_SHA1_Final_unsafe blk_SHA1_Final
-#endif
-
-#if defined(SHA256_NETTLE)
-#define SHA256_BACKEND "SHA256_NETTLE"
-#include "sha256/nettle.h"
-#elif defined(SHA256_GCRYPT)
-#define SHA256_BACKEND "SHA256_GCRYPT"
-#define SHA256_NEEDS_CLONE_HELPER
-#include "sha256/gcrypt.h"
-#elif defined(SHA256_OPENSSL)
-#  define SHA256_BACKEND "SHA256_OPENSSL"
-#  include <openssl/sha.h>
-#  if defined(OPENSSL_API_LEVEL) && OPENSSL_API_LEVEL >= 3
-#    define SHA256_NEEDS_CLONE_HELPER
-#    include "sha256/openssl.h"
-#  endif
-#else
 #define SHA256_BACKEND "SHA256_BLK"
 #include "sha256/block/sha256.h"
-#endif
 
 #ifndef platform_SHA_CTX
 /*
@@ -94,9 +29,6 @@
 #  ifdef platform_SHA1_Clone
 #    define platform_SHA1_Clone_unsafe platform_SHA1_Clone
 #    define platform_SHA1_Discard_unsafe platform_SHA1_Discard
-#  endif
-#  ifdef SHA1_NEEDS_CLONE_HELPER
-#    define SHA1_NEEDS_CLONE_HELPER_UNSAFE
 #  endif
 #endif
 
@@ -136,13 +68,6 @@
 #define git_SHA256_Discard	platform_SHA256_Discard
 #endif
 
-#ifdef SHA1_MAX_BLOCK_SIZE
-#include "compat/sha1-chunked.h"
-#undef git_SHA1_Update
-#define git_SHA1_Update		git_SHA1_Update_Chunked
-#endif
-
-#ifndef SHA1_NEEDS_CLONE_HELPER
 static inline void git_SHA1_Clone(git_SHA_CTX *dst, const git_SHA_CTX *src)
 {
 	memcpy(dst, src, sizeof(*dst));
@@ -151,8 +76,6 @@ static inline void git_SHA1_Discard(git_SHA_CTX *ctx UNUSED)
 {
 	/* noop */
 }
-#endif
-#ifndef SHA1_NEEDS_CLONE_HELPER_UNSAFE
 static inline void git_SHA1_Clone_unsafe(git_SHA_CTX_unsafe *dst,
 				       const git_SHA_CTX_unsafe *src)
 {
@@ -162,9 +85,7 @@ static inline void git_SHA1_Discard_unsafe(git_SHA_CTX_unsafe *ctx UNUSED)
 {
 	/* noop */
 }
-#endif
 
-#ifndef SHA256_NEEDS_CLONE_HELPER
 static inline void git_SHA256_Clone(git_SHA256_CTX *dst, const git_SHA256_CTX *src)
 {
 	memcpy(dst, src, sizeof(*dst));
@@ -173,7 +94,6 @@ static inline void git_SHA256_Discard(git_SHA256_CTX *ctx UNUSED)
 {
 	/* noop */
 }
-#endif
 
 /*
  * Note that these constants are suitable for indexing the hash_algos array and
@@ -193,11 +113,7 @@ static inline void git_SHA256_Discard(git_SHA256_CTX *ctx UNUSED)
 #define GIT_HASH_NALGOS (GIT_HASH_SHA256 + 1)
 
 /* Default hash algorithm if unspecified. */
-#ifdef WITH_BREAKING_CHANGES
-# define GIT_HASH_DEFAULT GIT_HASH_SHA256
-#else
 # define GIT_HASH_DEFAULT GIT_HASH_SHA1
-#endif
 
 /* Legacy hash algorithm. Implied for older data formats which don't specify. */
 #define GIT_HASH_SHA1_LEGACY GIT_HASH_SHA1
@@ -369,16 +285,11 @@ void git_hash_final_oid(struct object_id *oid, struct git_hash_ctx *ctx);
  */
 void git_hash_discard(struct git_hash_ctx *ctx);
 
-const struct git_hash_algo *hash_algo_ptr_by_number(uint32_t algo);
-struct git_hash_ctx *git_hash_alloc(void);
-void git_hash_free(struct git_hash_ctx *ctx);
 /*
  * Return a GIT_HASH_* constant based on the name.  Returns GIT_HASH_UNKNOWN if
  * the name doesn't match a known algorithm.
  */
 uint32_t hash_algo_by_name(const char *name);
-/* Identical, except based on the format ID. */
-uint32_t hash_algo_by_id(uint32_t format_id);
 /* Identical, except based on the length. */
 uint32_t hash_algo_by_length(size_t len);
 /* Identical, except for a pointer to struct git_hash_algo. */

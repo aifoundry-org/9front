@@ -104,13 +104,5 @@ void strvec_split(struct strvec *, const char *);
  */
 void strvec_clear(struct strvec *);
 
-/**
- * Disconnect the `v` member from the `strvec` struct and
- * return it. The caller is responsible for freeing the memory used
- * by the array, and by the strings it references. After detaching,
- * the `strvec` is in a reinitialized state and can be pushed
- * into again.
- */
-const char **strvec_detach(struct strvec *);
 
 #endif /* STRVEC_H */

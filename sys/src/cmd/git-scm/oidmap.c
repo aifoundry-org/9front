@@ -56,16 +56,6 @@ void *oidmap_get(const struct oidmap *map, const struct object_id *key)
 	return hashmap_get_from_hash(&map->map, oidhash(key), key);
 }
 
-void *oidmap_remove(struct oidmap *map, const struct object_id *key)
-{
-	struct hashmap_entry entry;
-
-	if (!map->map.cmpfn)
-		oidmap_init(map, 0);
-
-	hashmap_entry_init(&entry, oidhash(key));
-	return hashmap_remove(&map->map, &entry, key);
-}
 
 void *oidmap_put(struct oidmap *map, void *entry)
 {

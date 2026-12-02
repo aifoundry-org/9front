@@ -363,13 +363,7 @@ struct async {
 	 */
 	int in;		/* caller writes here and closes it */
 	int out;	/* caller reads from here and closes it */
-#ifdef NO_PTHREADS
 	pid_t pid;
-#else
-	pthread_t tid;
-	int proc_in;
-	int proc_out;
-#endif
 	int isolate_sigpipe;
 };
 
@@ -590,29 +584,6 @@ enum start_bg_result {
  */
 typedef int(start_bg_wait_cb)(const struct child_process *cmd, void *cb_data);
 
-/**
- * Start a command in the background.  Wait long enough for the child
- * to become "ready" (as defined by the provided callback).  Capture
- * immediate errors (like failure to start) and any immediate exit
- * status (such as a shutdown/signal before the child became "ready")
- * and return this like start_command().
- *
- * We run a custom wait loop using the provided callback to wait for
- * the child to start and become "ready".  This is limited by the given
- * timeout value.
- *
- * If the child does successfully start and become "ready", we orphan
- * it into the background.
- *
- * The caller must not call finish_command().
- *
- * The opaque cb_data argument will be forwarded to the callback for
- * any instance data that it might require.  This may be NULL.
- */
-enum start_bg_result start_bg_command(struct child_process *cmd,
-				      start_bg_wait_cb *wait_cb,
-				      void *cb_data,
-				      unsigned int timeout_sec);
 
 int sane_execvp(const char *file, char *const argv[]);
 

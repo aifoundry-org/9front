@@ -20,9 +20,10 @@ static int parse_credential_file(const char *fn,
 {
 	FILE *fh;
 	struct strbuf line = STRBUF_INIT;
-	struct credential entry = CREDENTIAL_INIT;
+	struct credential entry;
 	int found_credential = 0;
 
+	credential_init(&entry);
 	fh = fopen(fn, "r");
 	if (!fh) {
 		if (errno != ENOENT && errno != EACCES)
@@ -176,7 +177,7 @@ int cmd_credential_store(int argc,
 		NULL
 	};
 	const char *op;
-	struct credential c = CREDENTIAL_INIT;
+	struct credential c;
 	struct string_list fns = STRING_LIST_INIT_DUP;
 	char *file = NULL;
 	struct option options[] = {
@@ -185,6 +186,7 @@ int cmd_credential_store(int argc,
 		OPT_END()
 	};
 
+	credential_init(&c);
 	umask(077);
 
 	argc = parse_options(argc, (const char **)argv, prefix, options, usage, 0);

@@ -77,12 +77,6 @@ int parse_decorate_color_config(const char *var, const char *slot_name, const ch
 	return color_parse(value, decoration_colors[slot]);
 }
 
-/*
- * log-tree.c uses DIFF_OPT_TST for determining whether to use color
- * for showing the commit sha1, use the same check for --decorate
- */
-#define decorate_get_color_opt(o, ix) \
-	decorate_get_color((o)->use_color, ix)
 
 void add_name_decoration(enum decoration_type type, const char *name, struct object *obj)
 {

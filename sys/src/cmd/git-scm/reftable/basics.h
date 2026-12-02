@@ -16,11 +16,7 @@
 #include "system.h"
 #include "reftable-basics.h"
 
-#ifdef __GNUC__
-#define REFTABLE_UNUSED __attribute__((__unused__))
-#else
 #define REFTABLE_UNUSED
-#endif
 
 /*
  * Initialize the buffer such that it is ready for use. This is equivalent to
@@ -205,15 +201,6 @@ static inline int reftable_alloc_size(size_t nelem, size_t elsize, size_t *out)
 		} \
 	} while (0)
 #define REFTABLE_CALLOC_ARRAY(x, alloc) (x) = reftable_calloc((alloc), sizeof(*(x)))
-#define REFTABLE_REALLOC_ARRAY(x, alloc) do { \
-		size_t alloc_size; \
-		if (reftable_alloc_size(sizeof(*(x)), (alloc), &alloc_size) < 0) { \
-			errno = ENOMEM; \
-			(x) = NULL; \
-		} else { \
-			(x) = reftable_realloc((x), alloc_size); \
-		} \
-	} while (0)
 
 static inline void *reftable_alloc_grow(void *p, size_t nelem, size_t elsize,
 					size_t *allocp)

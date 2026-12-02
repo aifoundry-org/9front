@@ -119,11 +119,5 @@ static inline struct object_id *oidset_iter_next(struct oidset_iter *iter)
 	return NULL;
 }
 
-static inline struct object_id *oidset_iter_first(struct oidset *set,
-						  struct oidset_iter *iter)
-{
-	oidset_iter_init(set, iter);
-	return oidset_iter_next(iter);
-}
 
 #endif /* OIDSET_H */

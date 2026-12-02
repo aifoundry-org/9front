@@ -352,40 +352,6 @@ static int collect_diff(mmfile_t *parent, mmfile_t *target, struct diff_ranges *
  * These are handy for debugging.  Removing them with #if 0 silences
  * the "unused function" warning.
  */
-#if 0
-static void dump_range_set(struct range_set *rs, const char *desc)
-{
-	int i;
-	printf("range set %s (%d items):\n", desc, rs->nr);
-	for (i = 0; i < rs->nr; i++)
-		printf("\t[%ld,%ld]\n", rs->ranges[i].start, rs->ranges[i].end);
-}
-
-static void dump_line_log_data(struct line_log_data *r)
-{
-	char buf[4096];
-	while (r) {
-		snprintf(buf, 4096, "file %s\n", r->path);
-		dump_range_set(&r->ranges, buf);
-		r = r->next;
-	}
-}
-
-static void dump_diff_ranges(struct diff_ranges *diff, const char *desc)
-{
-	int i;
-	assert(diff->parent.nr == diff->target.nr);
-	printf("diff ranges %s (%d items):\n", desc, diff->parent.nr);
-	printf("\tparent\ttarget\n");
-	for (i = 0; i < diff->parent.nr; i++) {
-		printf("\t[%ld,%ld]\t[%ld,%ld]\n",
-		       diff->parent.ranges[i].start,
-		       diff->parent.ranges[i].end,
-		       diff->target.ranges[i].start,
-		       diff->target.ranges[i].end);
-	}
-}
-#endif
 
 
 static int ranges_overlap(struct range *a, struct range *b)

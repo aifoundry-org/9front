@@ -45,14 +45,6 @@ static inline void rlw_set_run_bit(eword_t *word, int b)
 	}
 }
 
-static inline void rlw_xor_run_bit(eword_t *word)
-{
-	if (*word & 1) {
-		*word &= (eword_t)(~1);
-	} else {
-		*word |= (eword_t)1;
-	}
-}
 
 static inline void rlw_set_running_len(eword_t *word, eword_t l)
 {

@@ -1,6 +1,7 @@
 #include "git-compat-util.h"
 #include "abspath.h"
 #include "config.h"
+#include "copy.h"
 #include "hex.h"
 #include "lockfile.h"
 #include "packfile.h"
@@ -1092,9 +1093,18 @@ static int link_midx_to_chain(struct multi_pack_index *m)
 					    midx_exts[i].split);
 
 		if (link(from.buf, to.buf) < 0 && errno != ENOENT) {
-			ret = error_errno(_("unable to link '%s' to '%s'"),
-					  from.buf, to.buf);
-			goto done;
+			/*
+			 * Where hard links are not available, a copy
+			 * does as well: the non-split file is removed
+			 * afterwards.
+			 */
+			if (errno == EEXIST ||
+			    (copy_file(m->source->base.odb->repo, to.buf,
+				       from.buf, 0444) < 0 && errno != ENOENT)) {
+				ret = error_errno(_("unable to link '%s' to '%s'"),
+						  from.buf, to.buf);
+				goto done;
+			}
 		}
 
 		strbuf_reset(&from);

@@ -539,22 +539,6 @@ const char *repo_worktree_path_append(const struct repository *repo,
 	return sb->buf;
 }
 
-const char *repo_worktree_path_replace(const struct repository *repo,
-				       struct strbuf *sb,
-				       const char *fmt, ...)
-{
-	va_list args;
-
-	strbuf_reset(sb);
-	if (!repo->worktree)
-		return NULL;
-
-	va_start(args, fmt);
-	do_worktree_path(repo, sb, fmt, args);
-	va_end(args);
-
-	return sb->buf;
-}
 
 /* Returns 0 on success, negative on failure. */
 static int do_submodule_path(struct repository *repo,
@@ -600,36 +584,7 @@ char *repo_submodule_path(struct repository *repo,
 	return strbuf_detach(&buf, NULL);
 }
 
-const char *repo_submodule_path_append(struct repository *repo,
-				       struct strbuf *buf,
-				       const char *path,
-				       const char *fmt, ...)
-{
-	int err;
-	va_list args;
-	va_start(args, fmt);
-	err = do_submodule_path(repo, buf, path, fmt, args);
-	va_end(args);
-	if (err)
-		return NULL;
-	return buf->buf;
-}
 
-const char *repo_submodule_path_replace(struct repository *repo,
-					struct strbuf *buf,
-					const char *path,
-					const char *fmt, ...)
-{
-	int err;
-	va_list args;
-	strbuf_reset(buf);
-	va_start(args, fmt);
-	err = do_submodule_path(repo, buf, path, fmt, args);
-	va_end(args);
-	if (err)
-		return NULL;
-	return buf->buf;
-}
 
 static void repo_common_pathv(const struct repository *repo,
 			      struct strbuf *sb,
@@ -1316,17 +1271,6 @@ int ends_with_path_components(const char *path, const char *components)
 	return stripped_path_suffix_offset(path, components) != -1;
 }
 
-/*
- * If path ends with suffix (complete path components), returns the
- * part before suffix (sans trailing directory separators).
- * Otherwise returns NULL.
- */
-char *strip_path_suffix(const char *path, const char *suffix)
-{
-	ssize_t offset = stripped_path_suffix_offset(path, suffix);
-
-	return offset == -1 ? NULL : xstrndup(path, offset);
-}
 
 int daemon_avoid_alias(const char *p)
 {
@@ -1564,20 +1508,6 @@ char *xdg_config_home(const char *filename)
 	return xdg_config_home_for("git", filename);
 }
 
-char *xdg_cache_home(const char *filename)
-{
-	const char *home, *cache_home;
-
-	assert(filename);
-	cache_home = getenv("XDG_CACHE_HOME");
-	if (cache_home && *cache_home)
-		return mkpathdup("%s/git/%s", cache_home, filename);
-
-	home = getenv("HOME");
-	if (home)
-		return mkpathdup("%s/.cache/git/%s", home, filename);
-	return NULL;
-}
 
 void format_path(struct strbuf *dest, const char *path,
 		 const char *prefix, enum path_format format)

@@ -99,7 +99,6 @@ struct path_walk_info {
 	.tags = 1,		\
 }
 
-void path_walk_info_init(struct path_walk_info *info);
 void path_walk_info_clear(struct path_walk_info *info);
 
 /**

@@ -174,17 +174,6 @@ char *odb_pack_name(struct repository *r, struct strbuf *buf,
  */
 const char *pack_basename(struct packed_git *p);
 
-/*
- * Parse the pack idx file found at idx_path and create a packed_git struct
- * which can be used with find_pack_entry_one().
- *
- * You probably don't want to use this function! It skips most of the normal
- * sanity checks (including whether we even have the matching .pack file),
- * and does not add the resulting packed_git struct to the internal list of
- * packs. You probably want add_packed_git() instead.
- */
-struct packed_git *parse_pack_index(struct repository *r, unsigned char *sha1,
-				    const char *idx_path);
 
 typedef void each_file_in_pack_dir_fn(const char *full_path, size_t full_path_len,
 				      const char *file_name, void *data);

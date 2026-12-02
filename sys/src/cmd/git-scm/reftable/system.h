@@ -34,7 +34,7 @@ struct reftable_tmpfile {
 	int fd;
 	void *priv;
 };
-#define REFTABLE_TMPFILE_INIT ((struct reftable_tmpfile) { .fd = -1, })
+#define REFTABLE_TMPFILE_INIT ((struct reftable_tmpfile) { NULL, -1, NULL })
 
 /*
  * Create a temporary file from a pattern similar to how mkstemp(3p) would.
@@ -76,7 +76,7 @@ struct reftable_flock {
 	int fd;
 	void *priv;
 };
-#define REFTABLE_FLOCK_INIT ((struct reftable_flock){ .fd = -1, })
+#define REFTABLE_FLOCK_INIT ((struct reftable_flock) { NULL, -1, NULL })
 
 /*
  * Acquire the lock for the given target path by exclusively creating a file

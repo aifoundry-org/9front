@@ -23,10 +23,6 @@
 #include "alias.h"
 #include "utf8.h"
 
-#ifndef NO_CURL
-#include "git-curl-compat.h" /* For LIBCURL_VERSION only */
-#endif
-
 struct category_description {
 	uint32_t category;
 	const char *desc;
@@ -796,33 +792,14 @@ void get_version_info(struct strbuf *buf, int show_build_options)
 		strbuf_addf(buf, "shell-path: %s\n", SHELL_PATH);
 		/* NEEDSWORK: also save and output GIT-BUILD_OPTIONS? */
 
-#if defined WITH_RUST
-		strbuf_addstr(buf, "rust: enabled\n");
-#else
 		strbuf_addstr(buf, "rust: disabled\n");
-#endif
 
 		if (fsmonitor_ipc__is_supported())
 			strbuf_addstr(buf, "feature: fsmonitor--daemon\n");
-#if !defined NO_GETTEXT
-		strbuf_addstr(buf, "gettext: enabled\n");
-#endif
-#if defined LIBCURL_VERSION
-		strbuf_addf(buf, "libcurl: %s\n", LIBCURL_VERSION);
-#endif
-#if defined OPENSSL_VERSION_TEXT
-		strbuf_addf(buf, "OpenSSL: %s\n", OPENSSL_VERSION_TEXT);
-#endif
-#if defined ZLIBNG_VERSION
-		strbuf_addf(buf, "zlib-ng: %s\n", ZLIBNG_VERSION);
-#elif defined ZLIB_VERSION
+#if   defined ZLIB_VERSION
 		strbuf_addf(buf, "zlib: %s\n", ZLIB_VERSION);
 #endif
 		strbuf_addf(buf, "SHA-1: %s\n", SHA1_BACKEND);
-#if defined SHA1_UNSAFE_BACKEND
-		strbuf_addf(buf, "non-collision-detecting-SHA-1: %s\n",
-			    SHA1_UNSAFE_BACKEND);
-#endif
 		strbuf_addf(buf, "SHA-256: %s\n", SHA256_BACKEND);
 		strbuf_addf(buf, "default-ref-format: %s\n",
 			    ref_storage_format_to_name(REF_STORAGE_FORMAT_DEFAULT));

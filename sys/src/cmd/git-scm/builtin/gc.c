@@ -1986,11 +1986,7 @@ static int is_launchctl_available(void)
 	if (get_schedule_cmd("launchctl", &is_available, NULL))
 		return is_available;
 
-#ifdef __APPLE__
-	return 1;
-#else
 	return 0;
-#endif
 }
 
 static char *launchctl_service_name(const char *frequency)
@@ -2422,15 +2418,7 @@ static int is_crontab_available(void)
 		goto out;
 	}
 
-#ifdef __APPLE__
-	/*
-	 * macOS has cron, but it requires special permissions and will
-	 * create a UI alert when attempting to run this command.
-	 */
-	ret = 0;
-#else
 	ret = check_crontab_process(cmd);
-#endif
 
 out:
 	free(cmd);
@@ -2814,21 +2802,27 @@ static int systemd_timer_delete_unit_files(void)
 {
 	systemd_timer_delete_stale_timer_templates();
 
-	/* Purposefully not short-circuited to make sure all are called. */
-	return systemd_timer_delete_timer_file(SCHEDULE_HOURLY) |
-	       systemd_timer_delete_timer_file(SCHEDULE_DAILY) |
-	       systemd_timer_delete_timer_file(SCHEDULE_WEEKLY) |
-	       systemd_timer_delete_service_template();
+	int ret = 0;
+
+	/* Call all of them, in order, even if one fails. */
+	ret |= systemd_timer_delete_timer_file(SCHEDULE_HOURLY);
+	ret |= systemd_timer_delete_timer_file(SCHEDULE_DAILY);
+	ret |= systemd_timer_delete_timer_file(SCHEDULE_WEEKLY);
+	ret |= systemd_timer_delete_service_template();
+	return ret;
 }
 
 static int systemd_timer_delete_units(void)
 {
 	int minute = get_random_minute();
-	/* Purposefully not short-circuited to make sure all are called. */
-	return systemd_timer_enable_unit(0, SCHEDULE_HOURLY, minute) |
-	       systemd_timer_enable_unit(0, SCHEDULE_DAILY, minute) |
-	       systemd_timer_enable_unit(0, SCHEDULE_WEEKLY, minute) |
-	       systemd_timer_delete_unit_files();
+	int ret = 0;
+
+	/* Call all of them, in order, even if one fails. */
+	ret |= systemd_timer_enable_unit(0, SCHEDULE_HOURLY, minute);
+	ret |= systemd_timer_enable_unit(0, SCHEDULE_DAILY, minute);
+	ret |= systemd_timer_enable_unit(0, SCHEDULE_WEEKLY, minute);
+	ret |= systemd_timer_delete_unit_files();
+	return ret;
 }
 
 static int systemd_timer_setup_units(void)
@@ -2934,19 +2928,8 @@ static enum scheduler resolve_scheduler(enum scheduler scheduler)
 	if (scheduler != SCHEDULER_AUTO)
 		return scheduler;
 
-#if defined(__APPLE__)
-	return SCHEDULER_LAUNCHCTL;
-
-#elif defined(GIT_WINDOWS_NATIVE)
+#if   defined(GIT_WINDOWS_NATIVE)
 	return SCHEDULER_SCHTASKS;
-
-#elif defined(__linux__)
-	if (is_systemd_timer_available())
-		return SCHEDULER_SYSTEMD;
-	else if (is_crontab_available())
-		return SCHEDULER_CRON;
-	else
-		die(_("neither systemd timers nor crontab are available"));
 
 #else
 	return SCHEDULER_CRON;

@@ -74,17 +74,6 @@ static int get_trace_fd(struct trace_key *key, const char *override_envvar)
 	return key->fd;
 }
 
-void trace_override_envvar(struct trace_key *key, const char *value)
-{
-	trace_disable(key);
-	key->initialized = 0;
-
-	/*
-	 * Invoke get_trace_fd() to initialize key using the given value
-	 * instead of the value of the environment variable.
-	 */
-	get_trace_fd(key, value);
-}
 
 void trace_disable(struct trace_key *key)
 {
@@ -327,17 +316,7 @@ int trace_want(struct trace_key *key)
 	return !!get_trace_fd(key, NULL);
 }
 
-#if defined(HAVE_CLOCK_GETTIME) && defined(HAVE_CLOCK_MONOTONIC)
-
-static inline uint64_t highres_nanos(void)
-{
-	struct timespec ts;
-	if (clock_gettime(CLOCK_MONOTONIC, &ts))
-		return 0;
-	return (uint64_t) ts.tv_sec * 1000000000 + ts.tv_nsec;
-}
-
-#elif defined (GIT_WINDOWS_NATIVE)
+#if   defined (GIT_WINDOWS_NATIVE)
 
 static inline uint64_t highres_nanos(void)
 {

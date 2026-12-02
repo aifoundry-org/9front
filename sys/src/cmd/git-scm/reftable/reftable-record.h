@@ -37,7 +37,6 @@ struct reftable_ref_record {
 
 		/* a symbolic reference */
 		REFTABLE_REF_SYMREF = 0x3,
-#define REFTABLE_NR_REF_VALUETYPES 4
 	} value_type;
 	union {
 		unsigned char val1[REFTABLE_HASH_SIZE_MAX];
@@ -80,7 +79,6 @@ struct reftable_log_record {
 
 		/* a simple update */
 		REFTABLE_LOG_UPDATE = 0x1,
-#define REFTABLE_NR_LOG_VALUETYPES 2
 	} value_type;
 
 	union {

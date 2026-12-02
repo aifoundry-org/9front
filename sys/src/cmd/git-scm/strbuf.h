@@ -197,11 +197,6 @@ void strbuf_trim_trailing_dir_sep(struct strbuf *sb);
 /* Strip trailing LF or CR/LF */
 void strbuf_trim_trailing_newline(struct strbuf *sb);
 
-/**
- * Replace the contents of the strbuf with a reencoded form.  Returns -1
- * on error, 0 on success.
- */
-int strbuf_reencode(struct strbuf *sb, const char *from, const char *to);
 
 /**
  * Lowercase each character in the buffer using `tolower`.
@@ -591,11 +586,6 @@ static inline int strbuf_strip_suffix(struct strbuf *sb, const char *suffix)
 struct strbuf **strbuf_split_buf(const char *str, size_t len,
 				 int terminator, int max);
 
-static inline struct strbuf **strbuf_split_str(const char *str,
-					       int terminator, int max)
-{
-	return strbuf_split_buf(str, strlen(str), terminator, max);
-}
 
 static inline struct strbuf **strbuf_split_max(const struct strbuf *sb,
 					       int terminator, int max)

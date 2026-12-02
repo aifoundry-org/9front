@@ -137,13 +137,3 @@ void strvec_clear(struct strvec *array)
 	strvec_init(array);
 }
 
-const char **strvec_detach(struct strvec *array)
-{
-	if (array->v == empty_strvec)
-		return xcalloc(1, sizeof(const char *));
-	else {
-		const char **ret = array->v;
-		strvec_init(array);
-		return ret;
-	}
-}

@@ -20,7 +20,6 @@
  */
 void packet_flush(int fd);
 void packet_delim(int fd);
-void packet_response_end(int fd);
 void packet_write_fmt(int fd, const char *fmt, ...) __attribute__((format (printf, 2, 3)));
 void packet_buf_flush(struct strbuf *buf);
 void packet_buf_delim(struct strbuf *buf);

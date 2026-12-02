@@ -80,7 +80,6 @@ const struct submodule *submodule_from_path(struct repository *r,
  */
 void submodule_free(struct repository *r);
 
-int print_config_from_gitmodules(struct repository *repo, const char *key);
 int config_set_in_gitmodules_file_gently(struct repository *repo,
 					 const char *key, const char *value);
 

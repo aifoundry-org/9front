@@ -203,8 +203,6 @@ static int list_refs(struct string_list *r, int argc, const char **argv)
 	return 0;
 }
 
-/* Remember to update object flag allocation in object.h */
-#define PREREQ_MARK (1u<<16)
 
 struct string_list_iterator {
 	struct string_list *list;

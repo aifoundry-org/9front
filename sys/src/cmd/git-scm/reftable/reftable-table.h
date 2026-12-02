@@ -77,20 +77,11 @@ int reftable_table_new(struct reftable_table **out,
 void reftable_table_incref(struct reftable_table *table);
 void reftable_table_decref(struct reftable_table *table);
 
-/* Initialize a reftable iterator for reading refs. */
-int reftable_table_init_ref_iterator(struct reftable_table *t,
-				     struct reftable_iterator *it);
 
-/* Initialize a reftable iterator for reading logs. */
-int reftable_table_init_log_iterator(struct reftable_table *t,
-				     struct reftable_iterator *it);
 
 /* returns the hash ID used in this table. */
 enum reftable_hash reftable_table_hash_id(struct reftable_table *t);
 
-/* return an iterator for the refs pointing to `oid`. */
-int reftable_table_refs_for(struct reftable_table *t,
-			    struct reftable_iterator *it, uint8_t *oid);
 
 /* return the max_update_index for a table */
 uint64_t reftable_table_max_update_index(struct reftable_table *t);
@@ -105,12 +96,7 @@ struct reftable_table_iterator {
 	void *iter_arg;
 };
 
-int reftable_table_iterator_init(struct reftable_table_iterator *it,
-				 struct reftable_table *t);
 
-void reftable_table_iterator_release(struct reftable_table_iterator *it);
 
-int reftable_table_iterator_next(struct reftable_table_iterator *it,
-				 const struct reftable_block **out);
 
 #endif

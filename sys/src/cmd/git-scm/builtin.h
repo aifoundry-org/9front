@@ -169,8 +169,6 @@ int cmd_commit_tree(int argc, const char **argv, const char *prefix, struct repo
 int cmd_config(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_count_objects(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_credential(int argc, const char **argv, const char *prefix, struct repository *repo);
-int cmd_credential_cache(int argc, const char **argv, const char *prefix, struct repository *repo);
-int cmd_credential_cache_daemon(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_credential_store(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_describe(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_diagnose(int argc, const char **argv, const char *prefix, struct repository *repo);
@@ -191,7 +189,6 @@ int cmd_for_each_repo(int argc, const char **argv, const char *prefix, struct re
 int cmd_format_patch(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_format_rev(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_fsck(int argc, const char **argv, const char *prefix, struct repository *repo);
-int cmd_fsmonitor__daemon(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_gc(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_get_tar_commit_id(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_grep(int argc, const char **argv, const char *prefix, struct repository *repo);
@@ -240,7 +237,6 @@ int cmd_reflog(int argc, const char **argv, const char *prefix, struct repositor
 int cmd_refs(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_remote(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_remote_ext(int argc, const char **argv, const char *prefix, struct repository *repo);
-int cmd_remote_fd(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_repack(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_replay(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_repo(int argc, const char **argv, const char *prefix, struct repository *repo);
@@ -274,8 +270,6 @@ int cmd_upload_archive_writer(int argc, const char **argv, const char *prefix, s
 int cmd_upload_pack(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_url_parse(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_var(int argc, const char **argv, const char *prefix, struct repository *repo);
-int cmd_verify_commit(int argc, const char **argv, const char *prefix, struct repository *repo);
-int cmd_verify_tag(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_version(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_whatchanged(int argc, const char **argv, const char *prefix, struct repository *repo);
 int cmd_worktree(int argc, const char **argv, const char *prefix, struct repository *repo);

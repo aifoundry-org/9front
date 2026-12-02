@@ -164,7 +164,5 @@ int bloom_filter_contains_vec(const struct bloom_filter *filter,
 			      const struct bloom_keyvec *v,
 			      const struct bloom_filter_settings *settings);
 
-uint32_t test_bloom_murmur3_seeded(uint32_t seed, const char *data, size_t len,
-				   int version);
 
 #endif
