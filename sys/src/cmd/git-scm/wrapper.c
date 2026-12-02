@@ -11,13 +11,6 @@
 #include "strbuf.h"
 #include "trace2.h"
 
-#ifdef HAVE_RTLGENRANDOM
-/* This is required to get access to RtlGenRandom. */
-#define SystemFunction036 NTAPI SystemFunction036
-#include <ntsecapi.h>
-#undef SystemFunction036
-#endif
-
 static int memory_limit_check(size_t size, int gentle)
 {
 	static size_t limit = 0;
@@ -65,9 +58,6 @@ static void *do_xmalloc(size_t size, int gentle)
 			return NULL;
 		}
 	}
-#ifdef XMALLOC_POISON
-	memset(ret, 0xA5, size);
-#endif
 	return ret;
 }
 
@@ -629,28 +619,6 @@ int git_fsync(int fd, enum fsync_action action)
 	case FSYNC_WRITEOUT_ONLY:
 		trace2_counter_add(TRACE2_COUNTER_ID_FSYNC_WRITEOUT_ONLY, 1);
 
-#ifdef __APPLE__
-		/*
-		 * On macOS, fsync just causes filesystem cache writeback but
-		 * does not flush hardware caches.
-		 */
-		return fsync_loop(fd);
-#endif
-
-#ifdef HAVE_SYNC_FILE_RANGE
-		/*
-		 * On linux 2.6.17 and above, sync_file_range is the way to
-		 * issue a writeback without a hardware flush. An offset of
-		 * 0 and size of 0 indicates writeout of the entire file and the
-		 * wait flags ensure that all dirty data is written to the disk
-		 * (potentially in a disk-side cache) before we continue.
-		 */
-
-		return sync_file_range(fd, 0, 0, SYNC_FILE_RANGE_WAIT_BEFORE |
-						 SYNC_FILE_RANGE_WRITE |
-						 SYNC_FILE_RANGE_WAIT_AFTER);
-#endif
-
 #ifdef fsync_no_flush
 		return fsync_no_flush(fd);
 #endif
@@ -666,11 +634,7 @@ int git_fsync(int fd, enum fsync_action action)
 		 * caches within the storage controller. As of this writing,
 		 * this is a very expensive operation on Apple SSDs.
 		 */
-#ifdef __APPLE__
-		return fcntl(fd, F_FULLFSYNC);
-#else
 		return fsync_loop(fd);
-#endif
 	default:
 		BUG("unexpected git_fsync(%d) call", action);
 	}
@@ -827,28 +791,6 @@ int is_empty_or_missing_file(const char *filename)
 
 int open_nofollow(const char *path, int flags)
 {
-#ifdef O_NOFOLLOW
-	int ret = open(path, flags | O_NOFOLLOW);
-	/*
-	 * NetBSD sets errno to EFTYPE when path is a symlink. The only other
-	 * time this errno occurs when O_REGULAR is used. Since we don't use
-	 * it anywhere we can avoid an lstat here. FreeBSD does the same with
-	 * EMLINK.
-	 */
-# ifdef __NetBSD__
-#  define SYMLINK_ERRNO EFTYPE
-# elif defined(__FreeBSD__)
-#  define SYMLINK_ERRNO EMLINK
-# endif
-# if SYMLINK_ERRNO
-	if (ret < 0 && errno == SYMLINK_ERRNO) {
-		errno = ELOOP;
-		return -1;
-	}
-#  undef SYMLINK_ERRNO
-# endif
-	return ret;
-#else
 	struct stat st;
 	if (lstat(path, &st) < 0)
 		return -1;
@@ -857,61 +799,14 @@ int open_nofollow(const char *path, int flags)
 		return -1;
 	}
 	return open(path, flags);
-#endif
 }
 
 int csprng_bytes(void *buf, size_t len, MAYBE_UNUSED unsigned flags)
 {
-#if defined(HAVE_ARC4RANDOM) || defined(HAVE_ARC4RANDOM_LIBBSD)
-	/* This function never returns an error. */
-	arc4random_buf(buf, len);
-	return 0;
-#elif defined(HAVE_GETRANDOM)
-	ssize_t res;
-	char *p = buf;
-	while (len) {
-		res = getrandom(p, len, 0);
-		if (res < 0)
-			return -1;
-		len -= res;
-		p += res;
-	}
-	return 0;
-#elif defined(HAVE_GETENTROPY)
-	int res;
-	char *p = buf;
-	while (len) {
-		/* getentropy has a maximum size of 256 bytes. */
-		size_t chunk = len < 256 ? len : 256;
-		res = getentropy(p, chunk);
-		if (res < 0)
-			return -1;
-		len -= chunk;
-		p += chunk;
-	}
-	return 0;
-#elif defined(HAVE_RTLGENRANDOM)
-	if (!RtlGenRandom(buf, len))
-		return -1;
-	return 0;
-#elif defined(HAVE_OPENSSL_CSPRNG)
-	switch (RAND_pseudo_bytes(buf, len)) {
-	case 1:
-		return 0;
-	case 0:
-		if (flags & CSPRNG_BYTES_INSECURE)
-			return 0;
-		errno = EIO;
-		return -1;
-	default:
-		errno = ENOTSUP;
-		return -1;
-	}
-#else
 	ssize_t res;
 	char *p = buf;
 	int fd, err;
-	fd = open("/dev/urandom", O_RDONLY);
+	fd = open(CSPRNG_DEVICE, O_RDONLY);
 	if (fd < 0)
 		return -1;
 	while (len) {
@@ -927,7 +822,6 @@ int csprng_bytes(void *buf, size_t len, MAYBE_UNUSED unsigned flags)
 	}
 	close(fd);
 	return 0;
-#endif
 }
 
 uint32_t git_rand(unsigned flags)
@@ -968,14 +862,6 @@ void *xmmap_gently(void *start, size_t length,
 const char *mmap_os_err(void)
 {
 	static const char blank[] = "";
-#if defined(__linux__)
-	if (errno == ENOMEM) {
-		/* this continues an existing error message: */
-		static const char enomem[] =
-", check sys.vm.max_map_count and/or RLIMIT_DATA";
-		return enomem;
-	}
-#endif /* OS-specific bits */
 	return blank;
 }
 

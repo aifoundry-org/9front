@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/ape/sh
 #
 # An example hook script to verify what is about to be committed
 # by applypatch from an e-mail message.

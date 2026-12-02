@@ -46,10 +46,6 @@ struct list_head {
 #define INIT_LIST_HEAD(ptr) \
 	(ptr)->next = (ptr)->prev = (ptr)
 
-#define LIST_HEAD_INIT(name) { \
-	.next = &(name), \
-	.prev = &(name), \
-}
 
 /* Add new element at the head of the list. */
 static inline void list_add(struct list_head *newp, struct list_head *head)
@@ -82,28 +78,8 @@ static inline void list_del(struct list_head *elem)
 	__list_del(elem->prev, elem->next);
 }
 
-/* Remove element from list, initializing the element's list pointers. */
-static inline void list_del_init(struct list_head *elem)
-{
-	list_del(elem);
-	INIT_LIST_HEAD(elem);
-}
 
-/* Delete from list, add to another list as head. */
-static inline void list_move(struct list_head *elem, struct list_head *head)
-{
-	__list_del(elem->prev, elem->next);
-	list_add(elem, head);
-}
 
-/* Replace an old entry. */
-static inline void list_replace(struct list_head *old, struct list_head *newp)
-{
-	newp->next = old->next;
-	newp->prev = old->prev;
-	newp->prev->next = newp;
-	newp->next->prev = newp;
-}
 
 /* Join two lists. */
 static inline void list_splice(struct list_head *add, struct list_head *head)
@@ -142,29 +118,12 @@ static inline void list_splice(struct list_head *add, struct list_head *head)
 #define list_for_each_prev(pos, head) \
 	for (pos = (head)->prev; pos != (head); pos = pos->prev)
 
-/*
- * Iterate backwards over the elements list. The list elements can be
- * removed from the list while doing this.
- */
-#define list_for_each_prev_safe(pos, p, head) \
-	for (pos = (head)->prev, p = pos->prev; \
-		pos != (head); \
-		pos = p, p = pos->prev)
 
 static inline int list_empty(struct list_head *head)
 {
 	return head == head->next;
 }
 
-static inline void list_replace_init(struct list_head *old,
-				     struct list_head *newp)
-{
-	struct list_head *head = old->next;
-
-	list_del(old);
-	list_add_tail(newp, head);
-	INIT_LIST_HEAD(old);
-}
 
 /*
  * This is exactly the same as a normal list_head, except that it can be
@@ -190,10 +149,6 @@ static inline void volatile_list_del(volatile struct volatile_list_head *elem)
 	__volatile_list_del(elem->prev, elem->next);
 }
 
-static inline int volatile_list_empty(volatile struct volatile_list_head *head)
-{
-	return head == head->next;
-}
 
 static inline void volatile_list_add(volatile struct volatile_list_head *newp,
 				     volatile struct volatile_list_head *head)

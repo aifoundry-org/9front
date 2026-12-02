@@ -41,26 +41,6 @@ struct fsmonitor_settings {
  * incompatible unless 'fsmonitor.allowRemote' is true.
  *
  */
-#ifdef HAVE_FSMONITOR_OS_SETTINGS
-static enum fsmonitor_reason check_remote(struct repository *r)
-{
-	int allow_remote = -1; /* -1 unset, 0 not allowed, 1 allowed */
-	int is_remote = fsmonitor__is_fs_remote(r->worktree);
-
-	switch (is_remote) {
-		case 0:
-			return FSMONITOR_REASON_OK;
-		case 1:
-			repo_config_get_bool(r, "fsmonitor.allowremote", &allow_remote);
-			if (allow_remote < 1)
-				return FSMONITOR_REASON_REMOTE;
-			else
-				return FSMONITOR_REASON_OK;
-		default:
-			return FSMONITOR_REASON_ERROR;
-	}
-}
-#endif
 
 static enum fsmonitor_reason check_for_incompatible(struct repository *r,
 						    int ipc MAYBE_UNUSED)
@@ -72,19 +52,6 @@ static enum fsmonitor_reason check_for_incompatible(struct repository *r,
 		 */
 		return FSMONITOR_REASON_BARE;
 	}
-
-#ifdef HAVE_FSMONITOR_OS_SETTINGS
-	{
-		enum fsmonitor_reason reason;
-
-		reason = check_remote(r);
-		if (reason != FSMONITOR_REASON_OK)
-			return reason;
-		reason = fsm_os__incompatible(r, ipc);
-		if (reason != FSMONITOR_REASON_OK)
-			return reason;
-	}
-#endif
 
 	return FSMONITOR_REASON_OK;
 }

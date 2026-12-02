@@ -9,7 +9,6 @@ struct repository;
 
 extern int progress_testing;
 extern uint64_t progress_test_ns;
-void progress_test_force_update(void);
 
 #endif
 
@@ -21,9 +20,6 @@ struct progress *start_sparse_progress(struct repository *r,
 				       const char *title, uint64_t total);
 struct progress *start_delayed_progress(struct repository *r,
 					const char *title, uint64_t total);
-struct progress *start_delayed_sparse_progress(struct repository *r,
-					       const char *title,
-					       uint64_t total);
 void stop_progress_msg(struct progress **p_progress, const char *msg);
 static inline void stop_progress(struct progress **p_progress)
 {

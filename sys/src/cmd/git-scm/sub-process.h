@@ -64,12 +64,6 @@ struct subprocess_entry *subprocess_find_entry(struct hashmap *hashmap, const ch
 
 /* subprocess helper functions */
 
-/* Get the underlying `struct child_process` from a subprocess. */
-static inline struct child_process *subprocess_get_child_process(
-		struct subprocess_entry *entry)
-{
-	return &entry->process;
-}
 
 /*
  * Perform the version and capability negotiation as described in the

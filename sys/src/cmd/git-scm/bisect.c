@@ -1047,7 +1047,7 @@ void read_bisect_terms(char **read_bad, char **read_good)
 enum bisect_error bisect_next_all(struct repository *r, const char *prefix)
 {
 	struct strvec rev_argv = STRVEC_INIT;
-	struct rev_info revs = REV_INFO_INIT;
+	struct rev_info revs;
 	struct commit_list *tried = NULL;
 	int reaches = 0, all = 0, nr, steps;
 	enum bisect_error res = BISECT_OK;
@@ -1061,6 +1061,7 @@ enum bisect_error bisect_next_all(struct repository *r, const char *prefix)
 					  "BISECT_HEAD");
 	unsigned bisect_flags = 0;
 
+	rev_info_init(&revs);
 	read_bisect_terms(&term_bad, &term_good);
 	if (read_bisect_refs())
 		die(_("reading bisect refs failed"));

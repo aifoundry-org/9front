@@ -1710,11 +1710,6 @@ int reftable_stack_auto_compact(struct reftable_stack *st,
 	return 0;
 }
 
-struct reftable_compaction_stats *
-reftable_stack_compaction_stats(struct reftable_stack *st)
-{
-	return &st->stats;
-}
 
 int reftable_stack_read_ref(struct reftable_stack *st, const char *refname,
 			    struct reftable_ref_record *ref)

@@ -1262,14 +1262,6 @@ unsigned long git_config_ulong(const char *name, const char *value,
 	return ret;
 }
 
-ssize_t git_config_ssize_t(const char *name, const char *value,
-			   const struct key_value_info *kvi)
-{
-	ssize_t ret;
-	if (!git_parse_ssize_t(value, &ret))
-		die_bad_number(name, value, kvi);
-	return ret;
-}
 
 size_t git_config_size_t(const char *name, const char *value,
 			 const struct key_value_info *kvi)
@@ -2239,19 +2231,6 @@ static void repo_config_release(struct repo_config *config)
 	comment_char_config_release(&config->comment_char_config);
 }
 
-#ifdef WITH_BREAKING_CHANGES
-static void check_auto_comment_char_config(struct repository *repo,
-					   struct comment_char_config *config)
-{
-	if (!config->auto_set)
-		return;
-
-	die_message(_("Support for '%s=auto' has been removed in Git 3.0"),
-		    comment_key_name(config->last_key_id));
-	add_comment_char_advice(repo, config);
-	die(NULL);
-}
-#else
 static void check_auto_comment_char_config(struct repository *repo,
 					   struct comment_char_config *config)
 {
@@ -2275,7 +2254,6 @@ static void check_auto_comment_char_config(struct repository *repo,
 		  "Git 3.0"), comment_key_name(config->last_key_id));
 	add_comment_char_advice(repo, config);
 }
-#endif /* WITH_BREAKING_CHANGES */
 
 static void check_deprecated_config(struct repo_config *config)
 {
@@ -2460,11 +2438,11 @@ static void read_protected_config(void)
 {
 	struct config_options opts = {
 		.respect_includes = 1,
-		.ignore_repo = 1,
-		.ignore_worktree = 1,
-		.system_gently = 1,
 	};
 
+	opts.ignore_repo = 1;
+	opts.ignore_worktree = 1;
+	opts.system_gently = 1;
 	git_configset_init(&protected_config);
 	config_with_options(config_set_callback, &protected_config, NULL,
 			    NULL, &opts);
@@ -2655,9 +2633,9 @@ static int store_aux_event(enum config_event_t type, size_t begin, size_t end,
 			return error(_("invalid section name '%s'"), cs->var.buf);
 
 		if (cs->subsection_case_sensitive)
-			cmpfn = strncasecmp;
+			cmpfn = (int (*)(const char *, const char *, size_t))strncasecmp;
 		else
-			cmpfn = strncmp;
+			cmpfn = (int (*)(const char *, const char *, size_t))strncmp;
 
 		/* Is this the section we were looking for? */
 		store->is_keys_section =

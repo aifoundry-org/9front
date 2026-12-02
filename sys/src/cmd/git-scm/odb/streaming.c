@@ -153,8 +153,10 @@ static int open_istream_incore(struct odb_stream **out,
 {
 	struct object_info oi = OBJECT_INFO_INIT;
 	struct odb_incore_read_stream stream = {
-		.base.close = close_istream_incore,
-		.base.read = read_istream_incore,
+		.base = {
+			.close = close_istream_incore,
+			.read = read_istream_incore,
+		},
 	};
 	struct odb_incore_read_stream *st;
 	int ret;

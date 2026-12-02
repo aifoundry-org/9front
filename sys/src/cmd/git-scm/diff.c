@@ -47,11 +47,7 @@
 #include "strmap.h"
 #include "ws.h"
 
-#ifdef NO_FAST_WORKING_DIRECTORY
-#define FAST_WORKING_DIRECTORY 0
-#else
 #define FAST_WORKING_DIRECTORY 1
-#endif
 
 static int diff_detect_rename_default;
 static int diff_indent_heuristic = 1;
@@ -884,7 +880,6 @@ struct emitted_diff_symbol {
 	unsigned id;
 	enum diff_symbol s;
 };
-#define EMITTED_DIFF_SYMBOL_INIT { 0 }
 
 struct emitted_diff_symbols {
 	struct emitted_diff_symbol *buf;

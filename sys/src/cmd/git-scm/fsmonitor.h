@@ -8,19 +8,6 @@
 #include "read-cache-ll.h"
 #include "trace.h"
 
-/*
- * Check if refresh_fsmonitor has been called at least once.
- * refresh_fsmonitor is idempotent. Returns true if fsmonitor is
- * not enabled (since the state will be "fresh" w/ CE_FSMONITOR_VALID unset)
- * This version is useful for assertions
- */
-static inline int is_fsmonitor_refreshed(const struct index_state *istate)
-{
-	enum fsmonitor_mode fsm_mode = fsm_settings__get_mode(istate->repo);
-
-	return fsm_mode <= FSMONITOR_MODE_DISABLED ||
-		istate->fsmonitor_has_run_once;
-}
 
 /*
  * Set the given cache entries CE_FSMONITOR_VALID bit. This should be

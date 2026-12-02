@@ -619,24 +619,6 @@ static void lazy_init_name_hash(struct index_state *istate)
 	trace_performance_leave("initialize name hash");
 }
 
-/*
- * A test routine for t/helper/ sources.
- *
- * Returns the number of threads used or 0 when
- * the non-threaded code path was used.
- *
- * Requesting threading WILL NOT override guards
- * in lookup_lazy_params().
- */
-int test_lazy_init_name_hash(struct index_state *istate, int try_threaded)
-{
-	lazy_nr_dir_threads = 0;
-	lazy_try_threaded = try_threaded;
-
-	lazy_init_name_hash(istate);
-
-	return lazy_nr_dir_threads;
-}
 
 void add_name_hash(struct index_state *istate, struct cache_entry *ce)
 {

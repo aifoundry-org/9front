@@ -90,6 +90,7 @@ const char *prefix,
 struct repository *repo UNUSED)
 {
 	struct child_process writer = CHILD_PROCESS_INIT;
+	struct pollfd pfd[2];
 
 	BUG_ON_NON_EMPTY_PREFIX(prefix);
 
@@ -115,13 +116,16 @@ struct repository *repo UNUSED)
 	packet_write_fmt(1, "ACK\n");
 	packet_flush(1);
 
-	while (1) {
-		struct pollfd pfd[2];
+	/*
+	 * Relay both streams until each has reached its end; one may end
+	 * before all of the other has been read.
+	 */
+	pfd[0].fd = writer.out;
+	pfd[1].fd = writer.err;
+	while (pfd[0].fd >= 0 || pfd[1].fd >= 0) {
+		int i;
 
-		pfd[0].fd = writer.out;
-		pfd[0].events = POLLIN;
-		pfd[1].fd = writer.err;
-		pfd[1].events = POLLIN;
+		pfd[0].events = pfd[1].events = POLLIN;
 		if (poll(pfd, 2, -1) < 0) {
 			if (errno != EINTR) {
 				error_errno("poll failed resuming");
@@ -129,19 +133,18 @@ struct repository *repo UNUSED)
 			}
 			continue;
 		}
-		if (pfd[1].revents & POLLIN)
-			/* Status stream ready */
-			if (process_input(pfd[1].fd, 2))
+		/* status stream first, then data stream */
+		for (i = 1; i >= 0; i--) {
+			if (pfd[i].fd < 0 ||
+			    !(pfd[i].revents & (POLLIN | POLLHUP | POLLERR)))
 				continue;
-		if (pfd[0].revents & POLLIN)
-			/* Data stream ready */
-			if (process_input(pfd[0].fd, 1))
-				continue;
-
-		if (finish_command(&writer))
-			error_clnt("%s", deadchild);
-		packet_flush(1);
-		break;
+			if (!process_input(pfd[i].fd, i ? 2 : 1))
+				pfd[i].fd = -1;
+		}
 	}
+
+	if (finish_command(&writer))
+		error_clnt("%s", deadchild);
+	packet_flush(1);
 	return 0;
 }

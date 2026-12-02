@@ -1525,53 +1525,6 @@ static void *udt_copy_task_routine(void *udt)
 	return udt;	/* Just some non-NULL value. */
 }
 
-#ifndef NO_PTHREADS
-
-/*
- * Join thread, with appropriate errors on failure. Name is name for the
- * thread (for error messages). Returns 0 on success, 1 on failure.
- */
-static int tloop_join(pthread_t thread, const char *name)
-{
-	int err;
-	void *tret;
-	err = pthread_join(thread, &tret);
-	if (!tret) {
-		error(_("%s thread failed"), name);
-		return 1;
-	}
-	if (err) {
-		error(_("%s thread failed to join: %s"), name, strerror(err));
-		return 1;
-	}
-	return 0;
-}
-
-/*
- * Spawn the transfer tasks and then wait for them. Returns 0 on success,
- * -1 on failure.
- */
-static int tloop_spawnwait_tasks(struct bidirectional_transfer_state *s)
-{
-	pthread_t gtp_thread;
-	pthread_t ptg_thread;
-	int err;
-	int ret = 0;
-	err = pthread_create(&gtp_thread, NULL, udt_copy_task_routine,
-		&s->gtp);
-	if (err)
-		die(_("can't start thread for copying data: %s"), strerror(err));
-	err = pthread_create(&ptg_thread, NULL, udt_copy_task_routine,
-		&s->ptg);
-	if (err)
-		die(_("can't start thread for copying data: %s"), strerror(err));
-
-	ret |= tloop_join(gtp_thread, "Git to program copy");
-	ret |= tloop_join(ptg_thread, "Program to git copy");
-	return ret;
-}
-#else
-
 /* Close the source and target (for writing) for transfer. */
 static void udt_kill_transfer(struct unidirectional_transfer *t)
 {
@@ -1648,7 +1601,6 @@ static int tloop_spawnwait_tasks(struct bidirectional_transfer_state *s)
 	ret |= tloop_join(pid2, "Program to git copy");
 	return ret;
 }
-#endif
 
 /*
  * Copies data from stdin to output and from input to stdout simultaneously.

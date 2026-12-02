@@ -1943,12 +1943,34 @@ static int add_parents_only(struct rev_info *revs, const char *arg_, int flags,
 	return 1;
 }
 
+void rev_info_init(struct rev_info *revs)
+{
+	memset(revs, 0, sizeof(*revs));
+	revs->commit_queue.compare = compare_commits_by_commit_date;
+	revs->abbrev = DEFAULT_ABBREV;
+	revs->simplify_history = 1;
+	revs->pruning.flags.recursive = 1;
+	revs->pruning.flags.quick = 1;
+	revs->sort_order = REV_SORT_IN_GRAPH_ORDER;
+	revs->dense = 1;
+	revs->max_age = -1;
+	revs->max_age_as_filter = -1;
+	revs->min_age = -1;
+	revs->skip_count = -1;
+	revs->max_count = -1;
+	revs->max_parents = -1;
+	revs->expand_tabs_in_log = -1;
+	revs->commit_format = CMIT_FMT_DEFAULT;
+	revs->expand_tabs_in_log_default = 8;
+	strvec_init(&revs->rdiff_log_arg);
+	strvec_init(&revs->argv_to_free);
+}
+
 void repo_init_revisions(struct repository *r,
 			 struct rev_info *revs,
 			 const char *prefix)
 {
-	struct rev_info blank = REV_INFO_INIT;
-	memcpy(revs, &blank, sizeof(*revs));
+	rev_info_init(revs);
 
 	revs->repo = r;
 	revs->pruning.repo = r;

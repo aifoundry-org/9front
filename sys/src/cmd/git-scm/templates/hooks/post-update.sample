@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/ape/sh
 #
 # An example hook script to prepare a packed repository for use over
 # dumb transports.

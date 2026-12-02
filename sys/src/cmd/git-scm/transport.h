@@ -198,8 +198,6 @@ void transport_check_allowed(const char *type);
 /* Transfer the data as a thin pack if not null */
 #define TRANS_OPT_THIN "thin"
 
-/* Check the current value of the remote ref */
-#define TRANS_OPT_CAS "cas"
 
 /* Keep the pack that was transferred if not null */
 #define TRANS_OPT_KEEP "keep"

@@ -156,11 +156,6 @@ int reftable_writer_add_logs(struct reftable_writer *w,
  * statistics can be inspected. */
 int reftable_writer_close(struct reftable_writer *w);
 
-/* writer_stats returns the statistics on the reftable being written.
-
-   This struct becomes invalid when the writer is freed.
- */
-const struct reftable_stats *reftable_writer_stats(struct reftable_writer *w);
 
 /* reftable_writer_free deallocates memory for the writer */
 void reftable_writer_free(struct reftable_writer *w);

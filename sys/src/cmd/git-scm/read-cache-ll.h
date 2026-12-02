@@ -10,11 +10,14 @@
  */
 
 #define CACHE_SIGNATURE 0x44495243	/* "DIRC" */
+/* Plan 9 compilers pad structs to 8 bytes; this one is on disk */
+#pragma pack x4
 struct cache_header {
 	uint32_t hdr_signature;
 	uint32_t hdr_version;
 	uint32_t hdr_entries;
 };
+#pragma pack off
 
 #define INDEX_FORMAT_LB 2
 #define INDEX_FORMAT_UB 4
@@ -69,8 +72,6 @@ struct cache_entry {
  */
 #define CE_INTENT_TO_ADD     (1 << 29)
 #define CE_SKIP_WORKTREE     (1 << 30)
-/* CE_EXTENDED2 is for future extension */
-#define CE_EXTENDED2         (1U << 31)
 
 #define CE_EXTENDED_FLAGS (CE_INTENT_TO_ADD | CE_SKIP_WORKTREE)
 

@@ -279,8 +279,6 @@ unsigned int git_config_uint(const char *, const char *,
 unsigned long git_config_ulong(const char *, const char *,
 			       const struct key_value_info *);
 
-ssize_t git_config_ssize_t(const char *, const char *,
-			   const struct key_value_info *);
 
 size_t git_config_size_t(const char *, const char *,
 			 const struct key_value_info *);
@@ -413,9 +411,6 @@ int repo_config_copy_section(struct repository *, const char *, const char *);
 int repo_config_copy_section_in_file(struct repository *, const char *, const char *, const char *);
 int git_config_system(void);
 int config_error_nonbool(const char *);
-#if defined(__GNUC__)
-#define config_error_nonbool(s) (config_error_nonbool(s), const_error())
-#endif
 
 char *git_system_config(void);
 char *git_global_config(void);
