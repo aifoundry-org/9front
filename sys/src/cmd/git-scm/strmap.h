@@ -173,10 +173,6 @@ static inline int strintmap_empty(struct strintmap *map)
 	return strmap_empty(&map->map);
 }
 
-static inline unsigned int strintmap_get_size(struct strintmap *map)
-{
-	return strmap_get_size(&map->map);
-}
 
 /*
  * Returns the value for str in the map.  If str isn't found in the map,
@@ -252,10 +248,6 @@ static inline void strset_remove(struct strset *set, const char *str)
 	strmap_remove(&set->map, str, 0);
 }
 
-static inline int strset_empty(struct strset *set)
-{
-	return strmap_empty(&set->map);
-}
 
 static inline unsigned int strset_get_size(struct strset *set)
 {

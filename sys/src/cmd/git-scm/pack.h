@@ -16,11 +16,14 @@ struct odb_source;
 #define PACK_VERSION 2
 #define pack_version_ok(v) pack_version_ok_native(ntohl(v))
 #define pack_version_ok_native(v) ((v) == 2 || (v) == 3)
+/* Plan 9 compilers pad structs to 8 bytes; this one is on disk */
+#pragma pack x4
 struct pack_header {
 	uint32_t hdr_signature;
 	uint32_t hdr_version;
 	uint32_t hdr_entries;
 };
+#pragma pack off
 
 /*
  * The first four bytes of index formats later than version 1 should

@@ -64,6 +64,10 @@ void init_git(const char **argv)
 	sanitize_stdfds();
 	restore_sigpipe_to_default();
 
+	/* Plan 9 calls it $home */
+	if (!getenv("HOME") && getenv("home"))
+		setenv("HOME", getenv("home"), 0);
+
 	git_resolve_executable_dir(argv[0]);
 
 	setlocale(LC_CTYPE, "");

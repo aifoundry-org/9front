@@ -226,31 +226,7 @@ static struct packed_git *alloc_packed_git(struct repository *r, int extra)
 	return p;
 }
 
-static char *pack_path_from_idx(const char *idx_path)
-{
-	size_t len;
-	if (!strip_suffix(idx_path, ".idx", &len))
-		BUG("idx path does not end in .idx: %s", idx_path);
-	return xstrfmt("%.*s.pack", (int)len, idx_path);
-}
 
-struct packed_git *parse_pack_index(struct repository *r, unsigned char *sha1,
-				    const char *idx_path)
-{
-	char *path = pack_path_from_idx(idx_path);
-	size_t alloc = st_add(strlen(path), 1);
-	struct packed_git *p = alloc_packed_git(r, alloc);
-
-	memcpy(p->pack_name, path, alloc); /* includes NUL */
-	free(path);
-	hashcpy(p->hash, sha1, p->repo->hash_algo);
-	if (check_packed_git_idx(idx_path, p)) {
-		free(p);
-		return NULL;
-	}
-
-	return p;
-}
 
 static void scan_windows(struct packed_git *p,
 	struct packed_git **lru_p,

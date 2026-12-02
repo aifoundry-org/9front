@@ -13,9 +13,6 @@
 #include "strbuf.h"
 #include "string-list.h"
 
-#ifdef NO_INITGROUPS
-#define initgroups(x, y) (0) /* nothing */
-#endif
 
 static enum log_destination {
 	LOG_DESTINATION_UNSET = -1,
@@ -663,44 +660,6 @@ static void parse_extra_args(struct hostinfo *hi, struct strvec *env,
 static void lookup_hostname(struct hostinfo *hi)
 {
 	if (!hi->hostname_lookup_done && hi->hostname.len) {
-#ifndef NO_IPV6
-		struct addrinfo hints;
-		struct addrinfo *ai;
-		int gai;
-		static char addrbuf[HOST_NAME_MAX + 1];
-
-		memset(&hints, 0, sizeof(hints));
-		hints.ai_flags = AI_CANONNAME;
-
-		gai = getaddrinfo(hi->hostname.buf, NULL, &hints, &ai);
-		if (!gai) {
-			void *addr;
-
-			if (ai->ai_family == AF_INET) {
-				struct sockaddr_in *sa = (void *)ai->ai_addr;
-				addr = &sa->sin_addr;
-			} else if (ai->ai_family == AF_INET6) {
-				struct sockaddr_in6 *sa6 = (void *)ai->ai_addr;
-				addr = &sa6->sin6_addr;
-			} else {
-				die("unexpected address family: %d",
-				    ai->ai_family);
-			}
-
-			inet_ntop(ai->ai_family, addr,
-				  addrbuf, sizeof(addrbuf));
-			strbuf_addstr(&hi->ip_address, addrbuf);
-
-			if (ai->ai_canonname)
-				sanitize_client(&hi->canon_hostname,
-						ai->ai_canonname);
-			else
-				strbuf_addbuf(&hi->canon_hostname,
-					      &hi->ip_address);
-
-			freeaddrinfo(ai);
-		}
-#else
 		struct hostent *hent;
 		struct sockaddr_in sa;
 		char **ap;
@@ -720,7 +679,6 @@ static void lookup_hostname(struct hostinfo *hi)
 			sanitize_client(&hi->canon_hostname, hent->h_name);
 			strbuf_addstr(&hi->ip_address, addrbuf);
 		}
-#endif
 		hi->hostname_lookup_done = 1;
 	}
 }
@@ -804,12 +762,6 @@ static int addrcmp(const struct sockaddr_storage *s1,
 		return memcmp(&((struct sockaddr_in *)s1)->sin_addr,
 		    &((struct sockaddr_in *)s2)->sin_addr,
 		    sizeof(struct in_addr));
-#ifndef NO_IPV6
-	if (sa1->sa_family == AF_INET6)
-		return memcmp(&((struct sockaddr_in6 *)s1)->sin6_addr,
-		    &((struct sockaddr_in6 *)s2)->sin6_addr,
-		    sizeof(struct in6_addr));
-#endif
 	return 0;
 }
 
@@ -902,15 +854,6 @@ static void handle(int incoming, struct sockaddr *addr, socklen_t addrlen)
 		strvec_pushf(&cld.env, "REMOTE_ADDR=%s", buf);
 		strvec_pushf(&cld.env, "REMOTE_PORT=%d",
 			     ntohs(sin_addr->sin_port));
-#ifndef NO_IPV6
-	} else if (addr->sa_family == AF_INET6) {
-		char buf[128] = "";
-		struct sockaddr_in6 *sin6_addr = (void *) addr;
-		inet_ntop(AF_INET6, &sin6_addr->sin6_addr, buf, sizeof(buf));
-		strvec_pushf(&cld.env, "REMOTE_ADDR=[%s]", buf);
-		strvec_pushf(&cld.env, "REMOTE_PORT=%d",
-			     ntohs(sin6_addr->sin6_port));
-#endif
 	}
 
 	strvec_pushv(&cld.args, cld_argv.v);
@@ -949,18 +892,9 @@ struct socketlist {
 
 static const char *ip2str(int family, struct sockaddr *sin)
 {
-#ifdef NO_IPV6
 	static char ip[INET_ADDRSTRLEN];
-#else
-	static char ip[INET6_ADDRSTRLEN];
-#endif
 
 	switch (family) {
-#ifndef NO_IPV6
-	case AF_INET6:
-		inet_ntop(family, &((struct sockaddr_in6*)sin)->sin6_addr, ip, sizeof(ip));
-		break;
-#endif
 	case AF_INET:
 		inet_ntop(family, &((struct sockaddr_in*)sin)->sin_addr, ip, sizeof(ip));
 		break;
@@ -969,84 +903,6 @@ static const char *ip2str(int family, struct sockaddr *sin)
 	}
 	return ip;
 }
-
-#ifndef NO_IPV6
-
-static int setup_named_sock(char *listen_addr, int listen_port, struct socketlist *socklist)
-{
-	int socknum = 0;
-	char pbuf[NI_MAXSERV];
-	struct addrinfo hints, *ai0, *ai;
-	int gai;
-	long flags;
-
-	xsnprintf(pbuf, sizeof(pbuf), "%d", listen_port);
-	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_UNSPEC;
-	hints.ai_socktype = SOCK_STREAM;
-	hints.ai_protocol = IPPROTO_TCP;
-	hints.ai_flags = AI_PASSIVE;
-
-	gai = getaddrinfo(listen_addr, pbuf, &hints, &ai0);
-	if (gai) {
-		logerror("getaddrinfo() for %s failed: %s", listen_addr, gai_strerror(gai));
-		return 0;
-	}
-
-	for (ai = ai0; ai; ai = ai->ai_next) {
-		int sockfd;
-
-		sockfd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-		if (sockfd < 0)
-			continue;
-
-#ifdef IPV6_V6ONLY
-		if (ai->ai_family == AF_INET6) {
-			int on = 1;
-			setsockopt(sockfd, IPPROTO_IPV6, IPV6_V6ONLY,
-				   &on, sizeof(on));
-			/* Note: error is not fatal */
-		}
-#endif
-
-		if (set_reuse_addr(sockfd)) {
-			logerror("Could not set SO_REUSEADDR: %s", strerror(errno));
-			close(sockfd);
-			continue;
-		}
-
-		set_keep_alive(sockfd);
-
-		if (bind(sockfd, ai->ai_addr, ai->ai_addrlen) < 0) {
-			logerror("Could not bind to %s: %s",
-				 ip2str(ai->ai_family, ai->ai_addr),
-				 strerror(errno));
-			close(sockfd);
-			continue;	/* not fatal */
-		}
-		if (listen(sockfd, 5) < 0) {
-			logerror("Could not listen to %s: %s",
-				 ip2str(ai->ai_family, ai->ai_addr),
-				 strerror(errno));
-			close(sockfd);
-			continue;	/* not fatal */
-		}
-
-		flags = fcntl(sockfd, F_GETFD, 0);
-		if (flags >= 0)
-			fcntl(sockfd, F_SETFD, flags | FD_CLOEXEC);
-
-		ALLOC_GROW(socklist->list, socklist->nr + 1, socklist->alloc);
-		socklist->list[socklist->nr++] = sockfd;
-		socknum++;
-	}
-
-	freeaddrinfo(ai0);
-
-	return socknum;
-}
-
-#else /* NO_IPV6 */
 
 static int setup_named_sock(char *listen_addr, int listen_port, struct socketlist *socklist)
 {
@@ -1103,8 +959,6 @@ static int setup_named_sock(char *listen_addr, int listen_port, struct socketlis
 	return 1;
 }
 
-#endif
-
 static void socksetup(struct string_list *listen_addr, int listen_port, struct socketlist *socklist)
 {
 	if (!listen_addr->nr)
@@ -1156,9 +1010,6 @@ static int service_loop(struct socketlist *socklist)
 				union {
 					struct sockaddr sa;
 					struct sockaddr_in sai;
-#ifndef NO_IPV6
-					struct sockaddr_in6 sai6;
-#endif
 				} ss;
 				socklen_t sslen = sizeof(ss);
 				int incoming;
@@ -1186,8 +1037,6 @@ static int service_loop(struct socketlist *socklist)
 	}
 }
 
-#ifdef NO_POSIX_GOODIES
-
 struct credentials;
 
 static void drop_privileges(struct credentials *cred UNUSED)
@@ -1200,43 +1049,6 @@ static struct credentials *prepare_credentials(const char *user_name UNUSED,
 {
 	die("--user not supported on this platform");
 }
-
-#else
-
-struct credentials {
-	struct passwd *pass;
-	gid_t gid;
-};
-
-static void drop_privileges(struct credentials *cred)
-{
-	if (cred && (initgroups(cred->pass->pw_name, cred->gid) ||
-	    setgid (cred->gid) || setuid(cred->pass->pw_uid)))
-		die("cannot drop privileges");
-}
-
-static struct credentials *prepare_credentials(const char *user_name,
-    const char *group_name)
-{
-	static struct credentials c;
-
-	c.pass = getpwnam(user_name);
-	if (!c.pass)
-		die("user not found - %s", user_name);
-
-	if (!group_name)
-		c.gid = c.pass->pw_gid;
-	else {
-		struct group *group = getgrnam(group_name);
-		if (!group)
-			die("group not found - %s", group_name);
-
-		c.gid = group->gr_gid;
-	}
-
-	return &c;
-}
-#endif
 
 static int serve(struct string_list *listen_addr, int listen_port,
     struct credentials *cred)

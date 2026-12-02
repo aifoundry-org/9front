@@ -18,8 +18,14 @@
 
 void credential_init(struct credential *c)
 {
-	struct credential blank = CREDENTIAL_INIT;
-	memcpy(c, &blank, sizeof(*c));
+	memset(c, 0, sizeof(*c));
+	string_list_init_dup(&c->helpers);
+	c->password_expiry_utc = TIME_MAX;
+	strvec_init(&c->wwwauth_headers);
+	strvec_init(&c->state_headers);
+	strvec_init(&c->state_headers_to_send);
+	c->sanitize_prompt = 1;
+	c->protect_protocol = 1;
 }
 
 void credential_clear(struct credential *c)
@@ -156,9 +162,10 @@ static int select_all(const struct urlmatch_item *a UNUSED,
 static int match_partial_url(const char *url, void *cb)
 {
 	struct credential *c = cb;
-	struct credential want = CREDENTIAL_INIT;
+	struct credential want;
 	int matches = 0;
 
+	credential_init(&want);
 	if (credential_from_potentially_partial_url(&want, url) < 0)
 		warning(_("skipping credential lookup for key: credential.%s"),
 			url);

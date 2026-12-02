@@ -38,9 +38,6 @@ static inline uint32_t ewah_bit_popcount64(uint64_t x)
 }
 
 /* __builtin_ctzll was not available until 3.4.0 */
-#if defined(__GNUC__) && (__GNUC__ > 3 || (__GNUC__ == 3  && __GNUC_MINOR > 3))
-#define ewah_bit_ctz64(x) __builtin_ctzll(x)
-#else
 static inline int ewah_bit_ctz64(uint64_t x)
 {
 	int n = 0;
@@ -52,7 +49,6 @@ static inline int ewah_bit_ctz64(uint64_t x)
 	if ((x &        0x1) == 0) { x >>=  1; n +=  1; }
 	return n + !x;
 }
-#endif
 
 struct ewah_bitmap {
 	eword_t *buffer;
@@ -208,7 +204,6 @@ void bitmap_or_ewah(struct bitmap *self, struct ewah_bitmap *other);
 void bitmap_or(struct bitmap *self, const struct bitmap *other);
 
 size_t bitmap_popcount(struct bitmap *self);
-size_t ewah_bitmap_popcount(struct ewah_bitmap *self);
 int bitmap_is_empty(struct bitmap *self);
 
 #endif

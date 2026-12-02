@@ -38,17 +38,7 @@ static void set_times(struct stat *st, const struct stat_data *sd)
 {
 	st->st_ctime = sd->sd_ctime.sec;
 	st->st_mtime = sd->sd_mtime.sec;
-#ifdef NO_NSEC
 	; /* nothing */
-#else
-#ifdef USE_ST_TIMESPEC
-	st->st_ctimespec.tv_nsec = sd->sd_ctime.nsec;
-	st->st_mtimespec.tv_nsec = sd->sd_mtime.nsec;
-#else
-	st->st_ctim.tv_nsec = sd->sd_ctime.nsec;
-	st->st_mtim.tv_nsec = sd->sd_mtime.nsec;
-#endif
-#endif
 }
 
 void fake_lstat_data(const struct stat_data *sd, struct stat *st)
@@ -72,14 +62,6 @@ int match_stat_data(const struct stat_data *sd, struct stat *st)
 	    sd->sd_ctime.sec != (unsigned int)st->st_ctime)
 		changed |= CTIME_CHANGED;
 
-#ifdef USE_NSEC
-	if (cfg->check_stat && sd->sd_mtime.nsec != ST_MTIME_NSEC(*st))
-		changed |= MTIME_CHANGED;
-	if (cfg->trust_ctime && cfg->check_stat &&
-	    sd->sd_ctime.nsec != ST_CTIME_NSEC(*st))
-		changed |= CTIME_CHANGED;
-#endif
-
 	if (cfg->check_stat) {
 		if (sd->sd_uid != (unsigned int) st->st_uid ||
 			sd->sd_gid != (unsigned int) st->st_gid)
@@ -87,16 +69,6 @@ int match_stat_data(const struct stat_data *sd, struct stat *st)
 		if (sd->sd_ino != (unsigned int) st->st_ino)
 			changed |= INODE_CHANGED;
 	}
-
-#ifdef USE_STDEV
-	/*
-	 * st_dev breaks on network filesystems where different
-	 * clients will have different views of what "device"
-	 * the filesystem is on
-	 */
-	if (cfg->check_stat && sd->sd_dev != (unsigned int) st->st_dev)
-			changed |= INODE_CHANGED;
-#endif
 
 	if (sd->sd_size != munge_st_size(st->st_size))
 		changed |= DATA_CHANGED;

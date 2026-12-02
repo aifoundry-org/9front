@@ -75,12 +75,6 @@ void *oidmap_get(const struct oidmap *map,
  */
 void *oidmap_put(struct oidmap *map, void *entry);
 
-/*
- * Removes an oidmap entry matching the specified oid.
- *
- * Returns the removed entry, or NULL if not found.
- */
-void *oidmap_remove(struct oidmap *map, const struct object_id *key);
 
 static inline unsigned int oidmap_get_size(struct oidmap *map)
 {
@@ -102,12 +96,5 @@ static inline void *oidmap_iter_next(struct oidmap_iter *iter)
 	return (void *)hashmap_iter_next(&iter->h_iter);
 }
 
-static inline void *oidmap_iter_first(struct oidmap *map,
-				      struct oidmap_iter *iter)
-{
-	oidmap_iter_init(map, iter);
-	/* TODO: this API could be reworked to do compile-time type checks */
-	return (void *)oidmap_iter_next(iter);
-}
 
 #endif

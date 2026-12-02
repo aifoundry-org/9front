@@ -97,10 +97,6 @@ struct json_writer
 	.open_stack = STRBUF_INIT, \
 }
 
-/*
- * Initialize a json_writer with empty values.
- */
-void jw_init(struct json_writer *jw);
 
 /*
  * Release the internal buffers of a json_writer.
@@ -175,11 +171,6 @@ void jw_object_null(struct json_writer *jw, const char *key);
 void jw_object_sub_jw(struct json_writer *jw, const char *key,
 		      const struct json_writer *value);
 
-/*
- * Start an object as the value of a field in the current object of the
- * json_writer. Trigger a BUG when not in an object.
- */
-void jw_object_inline_begin_object(struct json_writer *jw, const char *key);
 
 /*
  * Start an array as the value of a field in the current object of the
@@ -193,57 +184,13 @@ void jw_object_inline_begin_array(struct json_writer *jw, const char *key);
  */
 void jw_array_string(struct json_writer *jw, const char *value);
 
-/*
- * Append an int value to the current array of the json_writer. Trigger a BUG
- * when not in an array.
- */
-void jw_array_intmax(struct json_writer *jw, intmax_t value);
 
-/*
- * Append a double value to the current array of the json_writer. The precision
- * parameter defines the number of significant digits, where -1 can be used for
- * maximum precision. Trigger a BUG when not in an array.
- */
-void jw_array_double(struct json_writer *jw, int precision, double value);
 
-/*
- * Append a true value to the current array of the json_writer. Trigger a BUG
- * when not in an array.
- */
-void jw_array_true(struct json_writer *jw);
 
-/*
- * Append a false value to the current array of the json_writer. Trigger a BUG
- * when not in an array.
- */
-void jw_array_false(struct json_writer *jw);
 
-/*
- * Append a boolean value to the current array of the json_writer. Trigger a BUG
- * when not in an array.
- */
-void jw_array_bool(struct json_writer *jw, int value);
 
-/*
- * Append a null value to the current array of the json_writer. Trigger a BUG
- * when not in an array.
- */
-void jw_array_null(struct json_writer *jw);
 
-/*
- * Append a json_writer as a value to the current array of the
- * json_writer. Trigger a BUG when not in an array.
- */
-void jw_array_sub_jw(struct json_writer *jw, const struct json_writer *value);
 
-/*
- * Append the first argc values from the argv array of strings to the current
- * array of the json_writer. Trigger a BUG when not in an array.
- *
- * This function does not provide safety for cases where the array has less than
- * argc values.
- */
-void jw_array_argc_argv(struct json_writer *jw, int argc, const char **argv);
 
 /*
  * Append a null-terminated array of strings to the current array of the
@@ -251,23 +198,8 @@ void jw_array_argc_argv(struct json_writer *jw, int argc, const char **argv);
  */
 void jw_array_argv(struct json_writer *jw, const char **argv);
 
-/*
- * Start an object as a value in the current array of the json_writer. Trigger a
- * BUG when not in an array.
- */
-void jw_array_inline_begin_object(struct json_writer *jw);
 
-/*
- * Start an array as a value in the current array. Trigger a BUG when not in an
- * array.
- */
-void jw_array_inline_begin_array(struct json_writer *jw);
 
-/*
- * Return whether the json_writer is terminated. In other words, if the all the
- * objects and arrays are already closed.
- */
-int jw_is_terminated(const struct json_writer *jw);
 
 /*
  * Terminates the current object or array of the json_writer. In other words,

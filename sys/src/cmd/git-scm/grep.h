@@ -1,24 +1,10 @@
 #ifndef GREP_H
 #define GREP_H
 #include "color.h"
-#ifdef USE_LIBPCRE2
-#define PCRE2_CODE_UNIT_WIDTH 8
-#include <pcre2.h>
-#if (PCRE2_MAJOR >= 10 && PCRE2_MINOR >= 36) || PCRE2_MAJOR >= 11
-#define GIT_PCRE2_VERSION_10_36_OR_HIGHER
-#endif
-#if (PCRE2_MAJOR >= 10 && PCRE2_MINOR >= 35) || PCRE2_MAJOR >= 11
-#define GIT_PCRE2_VERSION_10_35_OR_HIGHER
-#endif
-#if (PCRE2_MAJOR >= 10 && PCRE2_MINOR >= 34) || PCRE2_MAJOR >= 11
-#define GIT_PCRE2_VERSION_10_34_OR_HIGHER
-#endif
-#else
 typedef int pcre2_code;
 typedef int pcre2_match_data;
 typedef int pcre2_compile_context;
 typedef int pcre2_general_context;
-#endif
 #ifndef PCRE2_MATCH_INVALID_UTF
 /* PCRE2_MATCH_* dummy also with !USE_LIBPCRE2, for test-pcre2-config.c */
 #define PCRE2_MATCH_INVALID_UTF 0

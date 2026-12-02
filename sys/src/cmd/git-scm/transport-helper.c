@@ -27,6 +27,8 @@ struct helper_data {
 	char *name;
 	struct child_process *helper;
 	FILE *out;
+	/* the url is not <helper>::<address> */
+	int whole_url;
 	unsigned fetch : 1,
 		import : 1,
 		bidi_import : 1,
@@ -144,7 +146,8 @@ static struct child_process *get_helper(struct transport *transport)
 	helper->err = 0;
 	strvec_pushf(&helper->args, "remote-%s", data->name);
 	strvec_push(&helper->args, transport->remote->name);
-	strvec_push(&helper->args, remove_ext_force(transport->url));
+	strvec_push(&helper->args, data->whole_url ? transport->url :
+		    remove_ext_force(transport->url));
 	helper->git_cmd = 1;
 	helper->silent_exec_failure = 1;
 
@@ -345,6 +348,11 @@ static int set_helper_option(struct transport *transport,
 						     (struct string_list *)value);
 
 	for (size_t i = 0; i < ARRAY_SIZE(unsupported_options); i++) {
+		/* a helper given the whole url runs the services itself */
+		if (data->whole_url &&
+		    (!strcmp(name, TRANS_OPT_UPLOADPACK) ||
+		     !strcmp(name, TRANS_OPT_RECEIVEPACK)))
+			break;
 		if (!strcmp(name, unsupported_options[i]))
 			return 1;
 	}
@@ -370,6 +378,7 @@ static int set_helper_option(struct transport *transport,
 
 static void standard_options(struct transport *t)
 {
+	struct helper_data *data = t->data;
 	char buf[16];
 	int v = t->verbose;
 
@@ -391,6 +400,15 @@ static void standard_options(struct transport *t)
 	case TRANSPORT_FAMILY_IPV6:
 		set_helper_option(t, "family", "ipv6");
 		break;
+	}
+
+	if (data->whole_url) {
+		struct git_transport_options *o = &data->transport_options;
+
+		if (o->uploadpack && strcmp(o->uploadpack, "git-upload-pack"))
+			set_helper_option(t, TRANS_OPT_UPLOADPACK, o->uploadpack);
+		if (o->receivepack && strcmp(o->receivepack, "git-receive-pack"))
+			set_helper_option(t, TRANS_OPT_RECEIVEPACK, o->receivepack);
 	}
 }
 
@@ -1352,12 +1370,14 @@ static struct transport_vtable vtable = {
 	.disconnect	= release_helper
 };
 
-int transport_helper_init(struct transport *transport, const char *name)
+static int helper_init(struct transport *transport, const char *name,
+		       const char *protocol, int whole_url)
 {
 	struct helper_data *data = xcalloc(1, sizeof(*data));
 	data->name = xstrdup(name);
+	data->whole_url = whole_url;
 
-	transport_check_allowed(name);
+	transport_check_allowed(protocol);
 
 	if (getenv("GIT_TRANSPORT_HELPER_DEBUG"))
 		debug = 1;
@@ -1368,6 +1388,17 @@ int transport_helper_init(struct transport *transport, const char *name)
 	transport->vtable = &vtable;
 	transport->smart_options = &(data->transport_options);
 	return 0;
+}
+
+int transport_helper_init(struct transport *transport, const char *name)
+{
+	return helper_init(transport, name, name, 0);
+}
+
+int transport_helper_init_for(struct transport *transport, const char *name,
+			      const char *protocol)
+{
+	return helper_init(transport, name, protocol, 1);
 }
 
 /*
@@ -1525,53 +1556,6 @@ static void *udt_copy_task_routine(void *udt)
 	return udt;	/* Just some non-NULL value. */
 }
 
-#ifndef NO_PTHREADS
-
-/*
- * Join thread, with appropriate errors on failure. Name is name for the
- * thread (for error messages). Returns 0 on success, 1 on failure.
- */
-static int tloop_join(pthread_t thread, const char *name)
-{
-	int err;
-	void *tret;
-	err = pthread_join(thread, &tret);
-	if (!tret) {
-		error(_("%s thread failed"), name);
-		return 1;
-	}
-	if (err) {
-		error(_("%s thread failed to join: %s"), name, strerror(err));
-		return 1;
-	}
-	return 0;
-}
-
-/*
- * Spawn the transfer tasks and then wait for them. Returns 0 on success,
- * -1 on failure.
- */
-static int tloop_spawnwait_tasks(struct bidirectional_transfer_state *s)
-{
-	pthread_t gtp_thread;
-	pthread_t ptg_thread;
-	int err;
-	int ret = 0;
-	err = pthread_create(&gtp_thread, NULL, udt_copy_task_routine,
-		&s->gtp);
-	if (err)
-		die(_("can't start thread for copying data: %s"), strerror(err));
-	err = pthread_create(&ptg_thread, NULL, udt_copy_task_routine,
-		&s->ptg);
-	if (err)
-		die(_("can't start thread for copying data: %s"), strerror(err));
-
-	ret |= tloop_join(gtp_thread, "Git to program copy");
-	ret |= tloop_join(ptg_thread, "Program to git copy");
-	return ret;
-}
-#else
-
 /* Close the source and target (for writing) for transfer. */
 static void udt_kill_transfer(struct unidirectional_transfer *t)
 {
@@ -1648,7 +1632,6 @@ static int tloop_spawnwait_tasks(struct bidirectional_transfer_state *s)
 	ret |= tloop_join(pid2, "Program to git copy");
 	return ret;
 }
-#endif
 
 /*
  * Copies data from stdin to output and from input to stdout simultaneously.

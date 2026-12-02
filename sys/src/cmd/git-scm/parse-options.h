@@ -375,16 +375,6 @@ struct option {
 }
 
 static char *parse_options_noop_ignored_value MAYBE_UNUSED;
-#define OPT_NOOP_ARG(s, l) { \
-	.type = OPTION_CALLBACK, \
-	.short_name = (s), \
-	.long_name = (l), \
-	.value = &parse_options_noop_ignored_value, \
-	.argh = "ignored", \
-	.help = N_("no-op (backward compatibility)"), \
-	.flags = PARSE_OPT_HIDDEN, \
-	.callback = parse_opt_noop_cb, \
-}
 
 #define OPT_ALIAS(s, l, source_long_name) { \
 	.type = OPTION_ALIAS, \
@@ -533,10 +523,7 @@ int parse_opt_color_flag_cb(const struct option *, const char *, int);
 int parse_opt_verbosity_cb(const struct option *, const char *, int);
 /* value is struct oid_array* */
 int parse_opt_object_name(const struct option *, const char *, int);
-/* value is struct object_id* */
-int parse_opt_object_id(const struct option *, const char *, int);
 int parse_opt_commits(const struct option *, const char *, int);
-int parse_opt_commit(const struct option *, const char *, int);
 int parse_opt_tertiary(const struct option *, const char *, int);
 int parse_opt_string_list(const struct option *, const char *, int);
 int parse_opt_strvec(const struct option *, const char *, int);

@@ -36,10 +36,6 @@ static struct packfile_list_entry *packfile_list_remove_internal(struct packfile
 	return NULL;
 }
 
-void packfile_list_remove(struct packfile_list *list, struct packed_git *pack)
-{
-	free(packfile_list_remove_internal(list, pack));
-}
 
 void packfile_list_prepend(struct packfile_list *list, struct packed_git *pack)
 {

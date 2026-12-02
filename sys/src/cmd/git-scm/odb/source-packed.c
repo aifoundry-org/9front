@@ -668,7 +668,7 @@ static int odb_source_packed_write_object(struct odb_source *source UNUSED,
 					  const struct object_id *oid UNUSED,
 					  const struct object_id *compat_oid UNUSED,
 					  const time_t *mtime UNUSED,
-					  unsigned flags UNUSED)
+					  enum odb_write_object_flags flags UNUSED)
 {
 	return error("packed backend cannot write objects");
 }

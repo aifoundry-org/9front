@@ -497,18 +497,9 @@ static char **prep_childenv(const char *const *deltaenv)
 }
 
 struct atfork_state {
-#ifndef NO_PTHREADS
-	int cs;
-#endif
 	sigset_t old;
 };
 
-#define CHECK_BUG(err, msg) \
-	do { \
-		int e = (err); \
-		if (e) \
-			BUG("%s: %s", msg, strerror(e)); \
-	} while(0)
 
 static void atfork_prepare(struct atfork_state *as)
 {
@@ -522,28 +513,14 @@ static void atfork_prepare(struct atfork_state *as)
 	 */
 	if (NOT_CONSTANT(sigfillset(&all)))
 		die_errno("sigfillset");
-#ifdef NO_PTHREADS
 	if (sigprocmask(SIG_SETMASK, &all, &as->old))
 		die_errno("sigprocmask");
-#else
-	CHECK_BUG(pthread_sigmask(SIG_SETMASK, &all, &as->old),
-		"blocking all signals");
-	CHECK_BUG(pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &as->cs),
-		"disabling cancellation");
-#endif
 }
 
 static void atfork_parent(struct atfork_state *as)
 {
-#ifdef NO_PTHREADS
 	if (sigprocmask(SIG_SETMASK, &as->old, NULL))
 		die_errno("sigprocmask");
-#else
-	CHECK_BUG(pthread_setcancelstate(as->cs, NULL),
-		"re-enabling cancellation");
-	CHECK_BUG(pthread_sigmask(SIG_SETMASK, &as->old, NULL),
-		"restoring signal mask");
-#endif
 }
 
 #endif /* GIT_WINDOWS_NATIVE */
@@ -1032,71 +1009,6 @@ int run_command(struct child_process *cmd)
 	return finish_command(cmd);
 }
 
-#ifndef NO_PTHREADS
-static pthread_t main_thread;
-static int main_thread_set;
-static pthread_key_t async_key;
-static pthread_key_t async_die_counter;
-
-static void *run_thread(void *data)
-{
-	struct async *async = data;
-	intptr_t ret;
-
-	if (async->isolate_sigpipe) {
-		sigset_t mask;
-		sigemptyset(&mask);
-		sigaddset(&mask, SIGPIPE);
-		if (pthread_sigmask(SIG_BLOCK, &mask, NULL)) {
-			ret = error("unable to block SIGPIPE in async thread");
-			return (void *)ret;
-		}
-	}
-
-	pthread_setspecific(async_key, async);
-	ret = async->proc(async->proc_in, async->proc_out, async->data);
-	return (void *)ret;
-}
-
-static NORETURN void die_async(const char *err, va_list params)
-{
-	report_fn die_message_fn = get_die_message_routine();
-
-	die_message_fn(err, params);
-
-	if (in_async()) {
-		struct async *async = pthread_getspecific(async_key);
-		if (async->proc_in >= 0)
-			close(async->proc_in);
-		if (async->proc_out >= 0)
-			close(async->proc_out);
-		pthread_exit((void *)128);
-	}
-
-	exit(128);
-}
-
-static int async_die_is_recursing(void)
-{
-	void *ret = pthread_getspecific(async_die_counter);
-	pthread_setspecific(async_die_counter, &async_die_counter); /* set to any non-NULL valid pointer */
-	return ret != NULL;
-}
-
-int in_async(void)
-{
-	if (!main_thread_set)
-		return 0; /* no asyncs started yet */
-	return !pthread_equal(main_thread, pthread_self());
-}
-
-static void NORETURN async_exit(int code)
-{
-	pthread_exit((void *)(intptr_t)code);
-}
-
-#else
-
 static struct {
 	void (**handlers)(void);
 	size_t nr;
@@ -1144,8 +1056,6 @@ static void NORETURN async_exit(int code)
 {
 	exit(code);
 }
-
-#endif
 
 void check_pipe(int err)
 {
@@ -1202,7 +1112,6 @@ int start_async(struct async *async)
 	else
 		proc_out = -1;
 
-#ifdef NO_PTHREADS
 	/* Flush stdio before fork() to avoid cloning buffers */
 	fflush(NULL);
 
@@ -1232,34 +1141,6 @@ int start_async(struct async *async)
 		close(fdout[1]);
 	else if (async->out)
 		close(async->out);
-#else
-	if (!main_thread_set) {
-		/*
-		 * We assume that the first time that start_async is called
-		 * it is from the main thread.
-		 */
-		main_thread_set = 1;
-		main_thread = pthread_self();
-		pthread_key_create(&async_key, NULL);
-		pthread_key_create(&async_die_counter, NULL);
-		set_die_routine(die_async);
-		set_die_is_recursing_routine(async_die_is_recursing);
-	}
-
-	if (proc_in >= 0)
-		set_cloexec(proc_in);
-	if (proc_out >= 0)
-		set_cloexec(proc_out);
-	async->proc_in = proc_in;
-	async->proc_out = proc_out;
-	{
-		int err = pthread_create(&async->tid, NULL, run_thread, async);
-		if (err) {
-			error(_("cannot create async thread: %s"), strerror(err));
-			goto error;
-		}
-	}
-#endif
 	return 0;
 
 error:
@@ -1277,30 +1158,16 @@ error:
 
 int finish_async(struct async *async)
 {
-#ifdef NO_PTHREADS
 	int ret = wait_or_whine(async->pid, "child process", 0);
 
 	invalidate_lstat_cache();
 
 	return ret;
-#else
-	void *ret = (void *)(intptr_t)(-1);
-
-	if (pthread_join(async->tid, &ret))
-		error("pthread_join failed");
-	invalidate_lstat_cache();
-	return (int)(intptr_t)ret;
-
-#endif
 }
 
 int async_with_fork(void)
 {
-#ifdef NO_PTHREADS
 	return 1;
-#else
-	return 0;
-#endif
 }
 
 struct io_pump {
@@ -2009,131 +1876,3 @@ void prepare_other_repo_env(struct strvec *env, const char *new_git_dir)
 	strvec_pushf(env, "%s=%s", GIT_DIR_ENVIRONMENT, new_git_dir);
 }
 
-enum start_bg_result start_bg_command(struct child_process *cmd,
-				      start_bg_wait_cb *wait_cb,
-				      void *cb_data,
-				      unsigned int timeout_sec)
-{
-	enum start_bg_result sbgr = SBGR_ERROR;
-	int ret;
-	int wait_status;
-	pid_t pid_seen;
-	time_t time_limit;
-
-	/*
-	 * We do not allow clean-on-exit because the child process
-	 * should persist in the background and possibly/probably
-	 * after this process exits.  So we don't want to kill the
-	 * child during our atexit routine.
-	 */
-	if (cmd->clean_on_exit)
-		BUG("start_bg_command() does not allow non-zero clean_on_exit");
-
-	if (!cmd->trace2_child_class)
-		cmd->trace2_child_class = "background";
-
-	ret = start_command(cmd);
-	if (ret) {
-		/*
-		 * We assume that if `start_command()` fails, we
-		 * either get a complete `trace2_child_start() /
-		 * trace2_child_exit()` pair or it fails before the
-		 * `trace2_child_start()` is emitted, so we do not
-		 * need to worry about it here.
-		 *
-		 * We also assume that `start_command()` does not add
-		 * us to the cleanup list.  And that it calls
-		 * `child_process_clear()`.
-		 */
-		sbgr = SBGR_ERROR;
-		goto done;
-	}
-
-	time(&time_limit);
-	time_limit += timeout_sec;
-
-wait:
-	pid_seen = waitpid(cmd->pid, &wait_status, WNOHANG);
-
-	if (!pid_seen) {
-		/*
-		 * The child is currently running.  Ask the callback
-		 * if the child is ready to do work or whether we
-		 * should keep waiting for it to boot up.
-		 */
-		ret = (*wait_cb)(cmd, cb_data);
-		if (!ret) {
-			/*
-			 * The child is running and "ready".
-			 */
-			trace2_child_ready(cmd, "ready");
-			sbgr = SBGR_READY;
-			goto done;
-		} else if (ret > 0) {
-			/*
-			 * The callback said to give it more time to boot up
-			 * (subject to our timeout limit).
-			 */
-			time_t now;
-
-			time(&now);
-			if (now < time_limit)
-				goto wait;
-
-			/*
-			 * Our timeout has expired.  We don't try to
-			 * kill the child, but rather let it continue
-			 * (hopefully) trying to startup.
-			 */
-			trace2_child_ready(cmd, "timeout");
-			sbgr = SBGR_TIMEOUT;
-			goto done;
-		} else {
-			/*
-			 * The cb gave up on this child.  It is still running,
-			 * but our cb got an error trying to probe it.
-			 */
-			trace2_child_ready(cmd, "error");
-			sbgr = SBGR_CB_ERROR;
-			goto done;
-		}
-	}
-
-	else if (pid_seen == cmd->pid) {
-		int child_code = -1;
-
-		/*
-		 * The child started, but exited or was terminated
-		 * before becoming "ready".
-		 *
-		 * We try to match the behavior of `wait_or_whine()`
-		 * WRT the handling of WIFSIGNALED() and WIFEXITED()
-		 * and convert the child's status to a return code for
-		 * tracing purposes and emit the `trace2_child_exit()`
-		 * event.
-		 *
-		 * We do not want the wait_or_whine() error message
-		 * because we will be called by client-side library
-		 * routines.
-		 */
-		if (WIFEXITED(wait_status))
-			child_code = WEXITSTATUS(wait_status);
-		else if (WIFSIGNALED(wait_status))
-			child_code = WTERMSIG(wait_status) + 128;
-		trace2_child_exit(cmd, child_code);
-
-		sbgr = SBGR_DIED;
-		goto done;
-	}
-
-	else if (pid_seen < 0 && errno == EINTR)
-		goto wait;
-
-	trace2_child_exit(cmd, -1);
-	sbgr = SBGR_ERROR;
-
-done:
-	child_process_clear(cmd);
-	invalidate_lstat_cache();
-	return sbgr;
-}

@@ -3,11 +3,6 @@
 #include "git-compat-util.h"
 #include "json-writer.h"
 
-void jw_init(struct json_writer *jw)
-{
-	struct json_writer blank = JSON_WRITER_INIT;
-	memcpy(jw, &blank, sizeof(*jw));;
-}
 
 void jw_release(struct json_writer *jw)
 {
@@ -277,12 +272,6 @@ void jw_object_sub_jw(struct json_writer *jw, const char *key,
 	append_sub_jw(jw, value);
 }
 
-void jw_object_inline_begin_object(struct json_writer *jw, const char *key)
-{
-	object_common(jw, key);
-
-	jw_object_begin(jw, jw->pretty);
-}
 
 void jw_object_inline_begin_array(struct json_writer *jw, const char *key)
 {
@@ -302,59 +291,13 @@ void jw_array_string(struct json_writer *jw, const char *value)
 	append_quoted_string(&jw->json, value);
 }
 
-void jw_array_intmax(struct json_writer *jw, intmax_t value)
-{
-	array_common(jw);
-	strbuf_addf(&jw->json, "%"PRIdMAX, value);
-}
 
-void jw_array_double(struct json_writer *jw, int precision, double value)
-{
-	array_common(jw);
-	fmt_double(jw, precision, value);
-}
 
-void jw_array_true(struct json_writer *jw)
-{
-	array_common(jw);
-	strbuf_addstr(&jw->json, "true");
-}
 
-void jw_array_false(struct json_writer *jw)
-{
-	array_common(jw);
-	strbuf_addstr(&jw->json, "false");
-}
 
-void jw_array_bool(struct json_writer *jw, int value)
-{
-	if (value)
-		jw_array_true(jw);
-	else
-		jw_array_false(jw);
-}
 
-void jw_array_null(struct json_writer *jw)
-{
-	array_common(jw);
-	strbuf_addstr(&jw->json, "null");
-}
 
-void jw_array_sub_jw(struct json_writer *jw, const struct json_writer *value)
-{
-	assert_is_terminated(value);
 
-	array_common(jw);
-	append_sub_jw(jw, value);
-}
-
-void jw_array_argc_argv(struct json_writer *jw, int argc, const char **argv)
-{
-	int k;
-
-	for (k = 0; k < argc; k++)
-		jw_array_string(jw, argv[k]);
-}
 
 void jw_array_argv(struct json_writer *jw, const char **argv)
 {
@@ -362,24 +305,8 @@ void jw_array_argv(struct json_writer *jw, const char **argv)
 		jw_array_string(jw, *argv++);
 }
 
-void jw_array_inline_begin_object(struct json_writer *jw)
-{
-	array_common(jw);
 
-	jw_object_begin(jw, jw->pretty);
-}
 
-void jw_array_inline_begin_array(struct json_writer *jw)
-{
-	array_common(jw);
-
-	jw_array_begin(jw, jw->pretty);
-}
-
-int jw_is_terminated(const struct json_writer *jw)
-{
-	return !jw->open_stack.len;
-}
 
 void jw_end(struct json_writer *jw)
 {

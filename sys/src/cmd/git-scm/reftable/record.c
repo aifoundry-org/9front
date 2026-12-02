@@ -1155,15 +1155,6 @@ int reftable_record_encode(struct reftable_record *rec, struct string_view dest,
 						   dest, hash_size);
 }
 
-int reftable_record_copy_from(struct reftable_record *rec,
-			       struct reftable_record *src, uint32_t hash_size)
-{
-	assert(src->type == rec->type);
-
-	return reftable_record_vtable(rec)->copy_from(reftable_record_data(rec),
-						      reftable_record_data(src),
-						      hash_size);
-}
 
 uint8_t reftable_record_val_type(struct reftable_record *rec)
 {
@@ -1200,13 +1191,6 @@ int reftable_record_cmp(struct reftable_record *a, struct reftable_record *b,
 	return 0;
 }
 
-int reftable_record_equal(struct reftable_record *a, struct reftable_record *b, uint32_t hash_size)
-{
-	if (a->type != b->type)
-		return 0;
-	return reftable_record_vtable(a)->equal(
-		reftable_record_data(a), reftable_record_data(b), hash_size);
-}
 
 static int hash_equal(const unsigned char *a, const unsigned char *b, uint32_t hash_size)
 {

@@ -1198,6 +1198,36 @@ int parse_transport_option(const char *var, const char *value,
 	return 0;
 }
 
+/*
+ * The protocol of url if it is to go through gitwire(4): with
+ * transport.gitwire set, ssh and git urls do on Plan 9.
+ */
+static const char *gitwire_scheme(const char *url)
+{
+	int on = 0;
+
+	if (repo_config_get_bool(the_repository, "transport.gitwire", &on))
+		on = 0;
+	on = git_env_bool("GIT_TEST_GITWIRE", on);
+	if (!on)
+		return NULL;
+	if (starts_with(url, "git://")) {
+		char *u = url_decode(url);
+		int nl = !!strchr(u, '\n');
+
+		free(u);
+		if (nl)
+			die(_("newline is forbidden in git:// hosts and repo paths"));
+		return "git";
+	}
+	if (starts_with(url, "ssh://") || starts_with(url, "git+ssh://") ||
+	    starts_with(url, "ssh+git://"))
+		return "ssh";
+	if (!is_url(url) && !url_is_local_not_ssh(url))
+		return "ssh";
+	return NULL;
+}
+
 void transport_check_allowed(const char *type)
 {
 	if (!is_transport_allowed(type, -1))
@@ -1224,7 +1254,7 @@ struct transport *transport_get(struct remote *remote, const char *url)
 {
 	const char *helper;
 	char *helper_to_free = NULL;
-	const char *p;
+	const char *p, *scheme;
 	struct transport *ret = xcalloc(1, sizeof(*ret));
 
 	ret->progress = isatty(2);
@@ -1262,6 +1292,9 @@ struct transport *transport_get(struct remote *remote, const char *url)
 		ret->data = data;
 		ret->vtable = &bundle_vtable;
 		ret->smart_options = NULL;
+	} else if ((scheme = gitwire_scheme(url))) {
+		/* the helper takes ssh and git urls to gitwire(4) */
+		transport_helper_init_for(ret, "gitwire", scheme);
 	} else if (!is_url(url)
 		|| starts_with(url, "file://")
 		|| starts_with(url, "git://")

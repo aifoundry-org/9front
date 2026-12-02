@@ -193,6 +193,9 @@ struct credential {
 	char *authtype;
 };
 
+
+/* Initialize a credential structure, setting all fields to empty. */
+/* for static credentials; keep in step with credential_init() */
 #define CREDENTIAL_INIT { \
 	.helpers = STRING_LIST_INIT_DUP, \
 	.password_expiry_utc = TIME_MAX, \
@@ -203,7 +206,6 @@ struct credential {
 	.protect_protocol = 1, \
 }
 
-/* Initialize a credential structure, setting all fields to empty. */
 void credential_init(struct credential *);
 
 /**

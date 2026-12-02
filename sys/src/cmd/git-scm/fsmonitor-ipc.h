@@ -20,11 +20,6 @@ int fsmonitor_ipc__is_supported(void);
  */
 const char *fsmonitor_ipc__get_path(struct repository *r);
 
-/*
- * Try to determine whether there is a `git-fsmonitor--daemon` process
- * listening on the IPC pipe/socket.
- */
-enum ipc_active_state fsmonitor_ipc__get_state(void);
 
 /*
  * Connect to a `git-fsmonitor--daemon` process via simple-ipc
@@ -37,14 +32,5 @@ enum ipc_active_state fsmonitor_ipc__get_state(void);
 int fsmonitor_ipc__send_query(const char *since_token,
 			      struct strbuf *answer);
 
-/*
- * Connect to a `git-fsmonitor--daemon` process via simple-ipc and
- * send a command verb.  If no daemon is available, we DO NOT try to
- * start one.
- *
- * Returns -1 on error; 0 on success.
- */
-int fsmonitor_ipc__send_command(const char *command,
-				struct strbuf *answer);
 
 #endif /* FSMONITOR_IPC_H */

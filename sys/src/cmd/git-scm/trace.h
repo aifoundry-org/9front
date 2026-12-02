@@ -102,11 +102,6 @@ void trace_repo_setup(struct repository *r);
  */
 int trace_want(struct trace_key *key);
 
-/**
- * Enables or disables tracing for the specified key, as if the environment
- * variable was set to the given value.
- */
-void trace_override_envvar(struct trace_key *key, const char *value);
 
 /**
  * Disables tracing for the specified key, even if the environment variable
@@ -200,30 +195,6 @@ uint64_t trace_performance_enter(void);
 			trace_strbuf_fl(TRACE_CONTEXT, __LINE__, key, data);\
 	} while (0)
 
-/**
- * trace_performance(), accepts "uint64_t nanos, const char *format, ...".
- *
- * Prints elapsed time (in nanoseconds) if GIT_TRACE_PERFORMANCE is enabled.
- *
- * Example:
- * ------------
- * uint64_t t = 0;
- * for (;;) {
- * 	// ignore
- * t -= getnanotime();
- * // code section to measure
- * t += getnanotime();
- * // ignore
- * }
- * trace_performance(t, "frotz");
- * ------------
- */
-#define trace_performance(nanos, ...)					    \
-	do {								    \
-		if (trace_pass_fl(&trace_perf_key))			    \
-			trace_performance_fl(TRACE_CONTEXT, __LINE__, nanos,\
-					     __VA_ARGS__);		    \
-	} while (0)
 
 /**
  * trace_performance_since(), accepts "uint64_t start, const char *format, ...".

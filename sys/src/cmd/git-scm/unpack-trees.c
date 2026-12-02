@@ -2704,22 +2704,6 @@ static int keep_entry(const struct cache_entry *ce,
 	return 1;
 }
 
-#if DBRT_DEBUG
-static void show_stage_entry(FILE *o,
-			     const char *label, const struct cache_entry *ce)
-{
-	if (!ce)
-		fprintf(o, "%s (missing)\n", label);
-	else
-		fprintf(o, "%s%06o %s %d\t%s\n",
-			label,
-			ce->ce_mode,
-			oid_to_hex(&ce->oid),
-			ce_stage(ce),
-			ce->name);
-}
-#endif
-
 int threeway_merge(const struct cache_entry * const *stages,
 		   struct unpack_trees_options *o)
 {
@@ -2890,13 +2874,6 @@ int threeway_merge(const struct cache_entry * const *stages,
 			}
 		}
 	}
-#if DBRT_DEBUG
-	else {
-		fprintf(stderr, "read-tree: warning #16 detected\n");
-		show_stage_entry(stderr, "head   ", stages[head_match]);
-		show_stage_entry(stderr, "remote ", stages[remote_match]);
-	}
-#endif
 	if (head) { count += keep_entry(head, o); }
 	if (remote) { count += keep_entry(remote, o); }
 	return count;

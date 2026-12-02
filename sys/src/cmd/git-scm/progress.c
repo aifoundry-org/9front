@@ -58,10 +58,6 @@ static volatile sig_atomic_t progress_update;
  */
 int progress_testing;
 uint64_t progress_test_ns = 0;
-void progress_test_force_update(void)
-{
-	progress_update = 1;
-}
 
 
 static void progress_interval(int signum UNUSED)
@@ -315,12 +311,6 @@ struct progress *start_sparse_progress(struct repository *r,
 	return start_progress_delay(r, title, total, 0, 1);
 }
 
-struct progress *start_delayed_sparse_progress(struct repository *r,
-					       const char *title,
-					       uint64_t total)
-{
-	return start_progress_delay(r, title, total, get_default_delay(), 1);
-}
 
 static void finish_if_sparse(struct progress *progress)
 {

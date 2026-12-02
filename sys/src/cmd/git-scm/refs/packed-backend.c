@@ -40,13 +40,7 @@ enum mmap_strategy {
 	MMAP_OK
 };
 
-#if defined(NO_MMAP)
 static enum mmap_strategy mmap_strategy = MMAP_NONE;
-#elif defined(MMAP_PREVENTS_DELETE)
-static enum mmap_strategy mmap_strategy = MMAP_TEMPORARY;
-#else
-static enum mmap_strategy mmap_strategy = MMAP_OK;
-#endif
 
 struct packed_ref_store;
 
@@ -1303,15 +1297,6 @@ void packed_refs_unlock(struct ref_store *ref_store)
 	rollback_lock_file(&refs->lock);
 }
 
-int packed_refs_is_locked(struct ref_store *ref_store)
-{
-	struct packed_ref_store *refs = packed_downcast(
-			ref_store,
-			REF_STORE_READ | REF_STORE_WRITE,
-			"packed_refs_is_locked");
-
-	return is_lock_file_locked(&refs->lock);
-}
 
 int packed_refs_size(struct ref_store *ref_store,
 		     size_t *out)

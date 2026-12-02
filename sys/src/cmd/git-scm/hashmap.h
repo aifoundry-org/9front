@@ -267,15 +267,6 @@ void hashmap_clear_(struct hashmap *map, ssize_t offset);
 #define hashmap_clear_and_free(map, type, member) \
 	hashmap_clear_(map, offsetof(type, member))
 
-/*
- * Similar to hashmap_partial_clear() but also frees all entries.  @type is
- * the struct type of the entry where @member is the hashmap_entry struct
- * used to associate with @map.
- *
- * See usage note above hashmap_clear().
- */
-#define hashmap_partial_clear_and_free(map, type, member) \
-	hashmap_partial_clear_(map, offsetof(type, member))
 
 /* hashmap_entry functions */
 

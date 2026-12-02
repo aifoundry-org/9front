@@ -38,6 +38,12 @@ static int get_disk_info(struct strbuf *out)
 
 	strbuf_realpath(&buf, ".", 1);
 	if (statvfs(buf.buf, &stat) < 0) {
+		if (errno == ENOSYS) {
+			/* e.g. Plan 9 has no way to ask for free space */
+			strbuf_addf(out, "Available space on '%s': unknown\n",
+				    buf.buf);
+			goto cleanup;
+		}
 		error_errno(_("could not determine free disk size for '%s'"),
 			    buf.buf);
 		res = -1;

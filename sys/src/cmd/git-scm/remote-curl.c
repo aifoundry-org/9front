@@ -2,7 +2,6 @@
 #define DISABLE_SIGN_COMPARE_WARNINGS
 
 #include "git-compat-util.h"
-#include "git-curl-compat.h"
 #include "config.h"
 #include "environment.h"
 #include "gettext.h"
@@ -10,8 +9,9 @@
 #include "remote.h"
 #include "connect.h"
 #include "strbuf.h"
-#include "walker.h"
-#include "http.h"
+#include "git-zlib.h"
+#include "http-webfs.h"
+#define curl_errorstr http_errorstr
 #include "run-command.h"
 #include "pkt-line.h"
 #include "string-list.h"
@@ -196,14 +196,25 @@ static int set_option(const char *name, size_t namelen, const char *value)
 		}
 		return 0;
 	} else if (!strncmp(name, "family", namelen)) {
-		if (!strcmp(value, "ipv4"))
-			git_curl_ipresolve = CURL_IPRESOLVE_V4;
-		else if (!strcmp(value, "ipv6"))
-			git_curl_ipresolve = CURL_IPRESOLVE_V6;
-		else if (!strcmp(value, "all"))
-			git_curl_ipresolve = CURL_IPRESOLVE_WHATEVER;
-		else
+		/* webfs dials whatever addresses the name has */
+		if (strcmp(value, "ipv4") && strcmp(value, "ipv6") &&
+		    strcmp(value, "all"))
 			return -1;
+		return 0;
+	} else if (!strncmp(name, "uploadpack", namelen) ||
+		   !strncmp(name, "receivepack", namelen) ||
+		   !strncmp(name, "servpath", namelen)) {
+		/* gitwire(4) runs the services ssh and git name */
+		struct strbuf unquoted = STRBUF_INIT;
+
+		if (*value == '"') {
+			if (unquote_c_style(&unquoted, value, NULL) < 0)
+				return -1;
+			value = unquoted.buf;
+		}
+		http_set_service_path(*name == 'r' ? "git-receive-pack" :
+				      "git-upload-pack", value);
+		strbuf_release(&unquoted);
 		return 0;
 	} else if (!strncmp(name, "from-promisor", namelen)) {
 		options.from_promisor = 1;
@@ -462,6 +473,12 @@ static void check_smart_http(struct discovery *d, const char *service,
 	}
 }
 
+/* gitwire(4) offers ssh and git urls only as smart http */
+static int smart_only(const char *u)
+{
+	return !http_url(u);
+}
+
 static struct discovery *discover_refs(const char *service, int for_push)
 {
 	struct strbuf type = STRBUF_INIT;
@@ -481,7 +498,8 @@ static struct discovery *discover_refs(const char *service, int for_push)
 	free_discovery(last);
 
 	strbuf_addf(&refs_url, "%sinfo/refs", url.buf);
-	if ((starts_with(url.buf, "http://") || starts_with(url.buf, "https://")) &&
+	if ((starts_with(url.buf, "http://") || starts_with(url.buf, "https://") ||
+	     smart_only(url.buf)) &&
 	     git_env_bool("GIT_SMART_HTTP", 1)) {
 		maybe_smart = 1;
 		if (!strchr(url.buf, '?'))
@@ -701,74 +719,6 @@ static int rpc_read_from_out(struct rpc_state *rpc, int options,
 	return 1;
 }
 
-static size_t rpc_out(void *ptr, size_t eltsize,
-		size_t nmemb, void *buffer_)
-{
-	size_t max = eltsize * nmemb;
-	struct rpc_state *rpc = buffer_;
-	size_t avail = rpc->len - rpc->pos;
-	enum packet_read_status status;
-
-	if (!avail) {
-		rpc->initial_buffer = 0;
-		rpc->len = 0;
-		rpc->pos = 0;
-		if (!rpc->flush_read_but_not_sent) {
-			if (!rpc_read_from_out(rpc, 0, &avail, &status))
-				BUG("The entire rpc->buf should be larger than LARGE_PACKET_MAX");
-			if (status == PACKET_READ_FLUSH)
-				rpc->flush_read_but_not_sent = 1;
-		}
-		/*
-		 * If flush_read_but_not_sent is true, we have already read one
-		 * full request but have not fully sent it + EOF, which is why
-		 * we need to refrain from reading.
-		 */
-	}
-	if (rpc->flush_read_but_not_sent) {
-		if (!avail) {
-			/*
-			 * The line length either does not need to be sent at
-			 * all or has already been completely sent. Now we can
-			 * return 0, indicating EOF, meaning that the flush has
-			 * been fully sent.
-			 */
-			rpc->flush_read_but_not_sent = 0;
-			return 0;
-		}
-		/*
-		 * If avail is non-zero, the line length for the flush still
-		 * hasn't been fully sent. Proceed with sending the line
-		 * length.
-		 */
-	}
-
-	if (max < avail)
-		avail = max;
-	memcpy(ptr, rpc->buf + rpc->pos, avail);
-	rpc->pos += avail;
-	return avail;
-}
-
-static int rpc_seek(void *clientp, curl_off_t offset, int origin)
-{
-	struct rpc_state *rpc = clientp;
-
-	if (origin != SEEK_SET)
-		BUG("rpc_seek only handles SEEK_SET, not %d", origin);
-
-	if (rpc->initial_buffer) {
-		if (offset < 0 || offset > rpc->len) {
-			error("curl seek would be outside of rpc buffer");
-			return CURL_SEEKFUNC_FAIL;
-		}
-		rpc->pos = offset;
-		return CURL_SEEKFUNC_OK;
-	}
-	error(_("unable to rewind rpc post data - try increasing http.postBuffer"));
-	return CURL_SEEKFUNC_FAIL;
-}
-
 struct check_pktline_state {
 	char len_buf[4];
 	int len_filled;
@@ -814,96 +764,23 @@ static void check_pktline(struct check_pktline_state *state, const char *ptr, si
 	}
 }
 
-struct rpc_in_data {
-	struct rpc_state *rpc;
-	struct active_request_slot *slot;
-	int check_pktline;
-	struct check_pktline_state pktline_state;
-};
-
-/*
- * A callback for CURLOPT_WRITEFUNCTION. The return value is the bytes consumed
- * from ptr.
- */
-static size_t rpc_in(char *ptr, size_t eltsize,
-		size_t nmemb, void *buffer_)
+/* Send a request that did not fit into rpc->buf, as rpc_out does for curl. */
+static int post_rest(struct rpc_state *rpc, struct http_post *p)
 {
-	size_t size = eltsize * nmemb;
-	struct rpc_in_data *data = buffer_;
-	long response_code;
+	enum packet_read_status status;
+	size_t n;
 
-	if (curl_easy_getinfo(data->slot->curl, CURLINFO_RESPONSE_CODE,
-			      &response_code) != CURLE_OK)
-		return size;
-	if (response_code >= 300)
-		return size;
-	if (size)
-		data->rpc->any_written = 1;
-	if (data->check_pktline)
-		check_pktline(&data->pktline_state, ptr, size);
-	write_or_die(data->rpc->in, ptr, size);
-	return size;
-}
-
-static int run_slot(struct active_request_slot *slot,
-		    struct slot_results *results)
-{
-	int err;
-	struct slot_results results_buf;
-
-	if (!results)
-		results = &results_buf;
-
-	err = run_one_slot(slot, results);
-
-	if (err != HTTP_OK && err != HTTP_REAUTH) {
-		struct strbuf msg = STRBUF_INIT;
-		if (results->http_code && results->http_code != 200)
-			strbuf_addf(&msg, "HTTP %ld", results->http_code);
-		if (results->curl_result != CURLE_OK) {
-			if (msg.len)
-				strbuf_addch(&msg, ' ');
-			strbuf_addf(&msg, "curl %d", results->curl_result);
-			if (curl_errorstr[0]) {
-				strbuf_addch(&msg, ' ');
-				strbuf_addstr(&msg, curl_errorstr);
-			}
-		}
-		error(_("RPC failed; %s"), msg.buf);
-		strbuf_release(&msg);
-	}
-
-	return err;
-}
-
-static int probe_rpc(struct rpc_state *rpc, struct slot_results *results)
-{
-	struct active_request_slot *slot;
-	struct curl_slist *headers = http_copy_default_headers();
-	struct strbuf buf = STRBUF_INIT;
-	int err;
-
-	slot = get_active_slot();
-
-	headers = curl_slist_append(headers, rpc->hdr_content_type);
-	headers = curl_slist_append(headers, rpc->hdr_accept);
-	headers = http_append_auth_header(&http_auth, headers);
-
-	curl_easy_setopt(slot->curl, CURLOPT_NOBODY, 0L);
-	curl_easy_setopt(slot->curl, CURLOPT_POST, 1L);
-	curl_easy_setopt(slot->curl, CURLOPT_URL, rpc->service_url);
-	curl_easy_setopt(slot->curl, CURLOPT_ENCODING, NULL);
-	curl_easy_setopt(slot->curl, CURLOPT_POSTFIELDS, "0000");
-	curl_easy_setopt(slot->curl, CURLOPT_POSTFIELDSIZE, 4L);
-	curl_easy_setopt(slot->curl, CURLOPT_HTTPHEADER, headers);
-	curl_easy_setopt(slot->curl, CURLOPT_WRITEFUNCTION, fwrite_buffer);
-	curl_easy_setopt(slot->curl, CURLOPT_WRITEDATA, &buf);
-
-	err = run_slot(slot, results);
-
-	curl_slist_free_all(headers);
-	strbuf_release(&buf);
-	return err;
+	if (http_post_write(p, rpc->buf, rpc->len) < 0)
+		return -1;
+	do {
+		rpc->len = 0;
+		if (!rpc_read_from_out(rpc, 0, &n, &status))
+			BUG("The entire rpc->buf should be larger than LARGE_PACKET_MAX");
+		if (rpc->len && http_post_write(p, rpc->buf, rpc->len) < 0)
+			return -1;
+	} while (status != PACKET_READ_FLUSH);
+	rpc->len = 0;
+	return 0;
 }
 
 /*
@@ -912,25 +789,23 @@ static int probe_rpc(struct rpc_state *rpc, struct slot_results *results)
  */
 static int post_rpc(struct rpc_state *rpc, int stateless_connect, int flush_received)
 {
-	struct active_request_slot *slot;
-	struct curl_slist *headers = NULL;
+	struct string_list headers = STRING_LIST_INIT_DUP;
+	struct check_pktline_state pktline_state;
+	struct http_post *p = NULL;
 	int use_gzip = rpc->gzip_request;
 	char *gzip_body = NULL;
 	size_t gzip_size = 0;
 	int err, large_request = 0;
-	int needs_100_continue = 0;
-	struct rpc_in_data rpc_in_data;
+	char *buf;
+	ssize_t n;
+	size_t avail;
 
-	/* Try to load the entire request, if we can fit it into the
-	 * allocated buffer space we can use HTTP/1.0 and avoid the
-	 * chunked encoding mess.
-	 */
+	/* Try to load the entire request, so it can be sent again after a 401. */
 	if (!flush_received) {
 		while (1) {
-			size_t n;
 			enum packet_read_status status;
 
-			if (!rpc_read_from_out(rpc, 0, &n, &status)) {
+			if (!rpc_read_from_out(rpc, 0, &avail, &status)) {
 				large_request = 1;
 				use_gzip = 0;
 				break;
@@ -940,76 +815,10 @@ static int post_rpc(struct rpc_state *rpc, int stateless_connect, int flush_rece
 		}
 	}
 
-	if (large_request) {
-		struct slot_results results;
-
-		do {
-			err = probe_rpc(rpc, &results);
-			if (err == HTTP_REAUTH)
-				http_reauth_prepare(0);
-		} while (err == HTTP_REAUTH);
-		if (err != HTTP_OK)
-			return -1;
-
-		if (results.auth_avail & CURLAUTH_GSSNEGOTIATE || http_auth.authtype)
-			needs_100_continue = 1;
-	}
-
-retry:
-	headers = http_copy_default_headers();
-	headers = curl_slist_append(headers, rpc->hdr_content_type);
-	headers = curl_slist_append(headers, rpc->hdr_accept);
-	headers = curl_slist_append(headers, needs_100_continue ?
-		"Expect: 100-continue" : "Expect:");
-
-	headers = http_append_auth_header(&http_auth, headers);
-
-	/* Add Accept-Language header */
-	if (rpc->hdr_accept_language)
-		headers = curl_slist_append(headers, rpc->hdr_accept_language);
-
-	/* Add the extra Git-Protocol header */
-	if (rpc->protocol_header)
-		headers = curl_slist_append(headers, rpc->protocol_header);
-
-	slot = get_active_slot();
-
-	curl_easy_setopt(slot->curl, CURLOPT_NOBODY, 0L);
-	curl_easy_setopt(slot->curl, CURLOPT_POST, 1L);
-	curl_easy_setopt(slot->curl, CURLOPT_URL, rpc->service_url);
-	curl_easy_setopt(slot->curl, CURLOPT_ENCODING, "");
-
-	if (large_request) {
-		/* The request body is large and the size cannot be predicted.
-		 * We must use chunked encoding to send it.
-		 */
-#ifdef GIT_CURL_NEED_TRANSFER_ENCODING_HEADER
-		headers = curl_slist_append(headers, "Transfer-Encoding: chunked");
-#endif
-		rpc->initial_buffer = 1;
-		curl_easy_setopt(slot->curl, CURLOPT_READFUNCTION, rpc_out);
-		curl_easy_setopt(slot->curl, CURLOPT_INFILE, rpc);
-		curl_easy_setopt(slot->curl, CURLOPT_SEEKFUNCTION, rpc_seek);
-		curl_easy_setopt(slot->curl, CURLOPT_SEEKDATA, rpc);
-		if (options.verbosity > 1) {
-			fprintf(stderr, "POST %s (chunked)\n", rpc->service_name);
-			fflush(stderr);
-		}
-
-	} else if (gzip_body) {
-		/*
-		 * If we are looping to retry authentication, then the previous
-		 * run will have set up the headers and gzip buffer already,
-		 * and we just need to send it.
-		 */
-		curl_easy_setopt(slot->curl, CURLOPT_POSTFIELDS, gzip_body);
-		curl_easy_setopt(slot->curl, CURLOPT_POSTFIELDSIZE_LARGE, cast_size_t_to_curl_off_t(gzip_size));
-
-	} else if (use_gzip && 1024 < rpc->len) {
-		/* The client backend isn't giving us compressed data so
-		 * we can try to deflate it ourselves, this may save on
-		 * the transfer time.
-		 */
+	/* gitwire passes ssh and git requests on as they are */
+	if (smart_only(rpc->service_url))
+		use_gzip = 0;
+	if (use_gzip && 1024 < rpc->len) {
 		git_zstream stream;
 		int ret;
 
@@ -1025,68 +834,83 @@ retry:
 		ret = git_deflate(&stream, Z_FINISH);
 		if (ret != Z_STREAM_END)
 			die(_("cannot deflate request; zlib deflate error %d"), ret);
-
 		ret = git_deflate_end_gently(&stream);
 		if (ret != Z_OK)
 			die(_("cannot deflate request; zlib end error %d"), ret);
-
 		gzip_size = stream.total_out;
+	}
 
-		headers = curl_slist_append(headers, "Content-Encoding: gzip");
-		curl_easy_setopt(slot->curl, CURLOPT_POSTFIELDS, gzip_body);
-		curl_easy_setopt(slot->curl, CURLOPT_POSTFIELDSIZE_LARGE, cast_size_t_to_curl_off_t(gzip_size));
-
-		if (options.verbosity > 1) {
+	if (options.verbosity > 1) {
+		if (large_request)
+			fprintf(stderr, "POST %s (chunked)\n", rpc->service_name);
+		else if (gzip_body)
 			fprintf(stderr, "POST %s (gzip %lu to %lu bytes)\n",
 				rpc->service_name,
 				(unsigned long)rpc->len, (unsigned long)gzip_size);
-			fflush(stderr);
-		}
-	} else {
-		/* We know the complete request size in advance, use the
-		 * more normal Content-Length approach.
-		 */
-		curl_easy_setopt(slot->curl, CURLOPT_POSTFIELDS, rpc->buf);
-		curl_easy_setopt(slot->curl, CURLOPT_POSTFIELDSIZE_LARGE, cast_size_t_to_curl_off_t(rpc->len));
-		if (options.verbosity > 1) {
+		else
 			fprintf(stderr, "POST %s (%lu bytes)\n",
 				rpc->service_name, (unsigned long)rpc->len);
-			fflush(stderr);
-		}
+		fflush(stderr);
 	}
 
-	curl_easy_setopt(slot->curl, CURLOPT_HTTPHEADER, headers);
-	curl_easy_setopt(slot->curl, CURLOPT_WRITEFUNCTION, rpc_in);
-	rpc_in_data.rpc = rpc;
-	rpc_in_data.slot = slot;
-	rpc_in_data.check_pktline = stateless_connect;
-	memset(&rpc_in_data.pktline_state, 0, sizeof(rpc_in_data.pktline_state));
-	curl_easy_setopt(slot->curl, CURLOPT_WRITEDATA, &rpc_in_data);
-	curl_easy_setopt(slot->curl, CURLOPT_FAILONERROR, 0L);
+retry:
+	string_list_append(&headers, rpc->hdr_content_type);
+	string_list_append(&headers, rpc->hdr_accept);
+	if (rpc->hdr_accept_language)
+		string_list_append(&headers, rpc->hdr_accept_language);
+	if (rpc->protocol_header)
+		string_list_append(&headers, rpc->protocol_header);
+	if (gzip_body)
+		string_list_append(&headers, "Content-Encoding: gzip");
 
+	err = -1;
+	p = http_post_start(rpc->service_url, &headers);
+	string_list_clear(&headers, 0);
+	if (!p)
+		goto out;
+	if (large_request)
+		err = post_rest(rpc, p);
+	else if (gzip_body)
+		err = http_post_write(p, gzip_body, gzip_size);
+	else
+		err = http_post_write(p, rpc->buf, rpc->len);
+	if (err < 0)
+		goto out;
 
-	rpc->any_written = 0;
-	err = run_slot(slot, NULL);
+	err = http_post_response(p);
 	if (err == HTTP_REAUTH && !large_request) {
+		http_post_end(p);
 		http_reauth_prepare(0);
-		curl_slist_free_all(headers);
 		goto retry;
 	}
-	if (err != HTTP_OK)
+	if (err != HTTP_OK) {
+		error(_("RPC failed; %s"), http_errorstr);
+		err = -1;
+		goto out;
+	}
+
+	rpc->any_written = 0;
+	memset(&pktline_state, 0, sizeof(pktline_state));
+	buf = xmalloc(LARGE_PACKET_MAX);
+	while ((n = http_post_read(p, buf, LARGE_PACKET_MAX)) > 0) {
+		rpc->any_written = 1;
+		if (stateless_connect)
+			check_pktline(&pktline_state, buf, n);
+		write_or_die(rpc->in, buf, n);
+	}
+	free(buf);
+	if (n < 0 || !rpc->any_written)
 		err = -1;
 
-	if (!rpc->any_written)
-		err = -1;
+	if (pktline_state.len_filled)
+		err = error(_("%d bytes of length header were received"), pktline_state.len_filled);
+	if (pktline_state.remaining)
+		err = error(_("%d bytes of body are still expected"), pktline_state.remaining);
 
-	if (rpc_in_data.pktline_state.len_filled)
-		err = error(_("%d bytes of length header were received"), rpc_in_data.pktline_state.len_filled);
-	if (rpc_in_data.pktline_state.remaining)
-		err = error(_("%d bytes of body are still expected"), rpc_in_data.pktline_state.remaining);
-
+out:
 	if (stateless_connect)
 		packet_response_end(rpc->in);
-
-	curl_slist_free_all(headers);
+	http_post_end(p);
 	free(gzip_body);
 	return err;
 }
@@ -1167,7 +991,6 @@ static int rpc_service(struct rpc_state *rpc, struct discovery *heads,
 
 static int fetch_dumb(int nr_heads, struct ref **to_fetch)
 {
-	struct walker *walker;
 	char **targets;
 	int ret, i;
 
@@ -1177,12 +1000,7 @@ static int fetch_dumb(int nr_heads, struct ref **to_fetch)
 	for (i = 0; i < nr_heads; i++)
 		targets[i] = xstrdup(oid_to_hex(&to_fetch[i]->old_oid));
 
-	walker = get_http_walker(url.buf);
-	walker->get_verbosely = options.verbosity >= 3;
-	walker->get_progress = options.progress;
-	walker->get_recover = 0;
-	ret = walker_fetch(walker, nr_heads, targets, NULL, NULL);
-	walker_free(walker);
+	ret = error(_("dumb http transport is not supported"));
 
 	for (i = 0; i < nr_heads; i++)
 		free(targets[i]);

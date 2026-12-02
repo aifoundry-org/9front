@@ -47,7 +47,6 @@
 #define MAX_CNT	UINT_MAX
 
 #define LINE_END(n) (line##n + count##n - 1)
-#define LINE_END_PTR(n) (*line##n + *count##n - 1)
 
 struct histindex {
 	struct record {

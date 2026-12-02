@@ -185,7 +185,13 @@ void reftable_stack_destroy(struct reftable_stack *st)
 			int try_unlinking = 1;
 
 			reftable_buf_reset(&filename);
-			if (names && !has_name(names, name)) {
+			/*
+			 * A missing "tables.list" reads as empty. Where rename(3P)
+			 * cannot replace a file atomically that is a concurrent
+			 * writer replacing the list, not a stack without tables,
+			 * so only unlink when the list names something.
+			 */
+			if (names && names[0] && !has_name(names, name)) {
 				if (stack_filename(&filename, st, name) < 0)
 					try_unlinking = 0;
 			}
@@ -395,6 +401,17 @@ static int reftable_stack_reload_maybe_reuse(struct reftable_stack *st,
 				goto out;
 			}
 
+			/*
+			 * Having loaded tables, the list existed. If it is gone
+			 * now, a concurrent writer may be replacing it on a
+			 * system where rename(3P) is not atomic; retry rather
+			 * than drop and unlink all of our tables.
+			 */
+			if (st->tables_len) {
+				err = REFTABLE_NOT_EXIST_ERROR;
+				goto retry;
+			}
+
 			REFTABLE_CALLOC_ARRAY(names, 1);
 			if (!names) {
 				err = REFTABLE_OUT_OF_MEMORY_ERROR;
@@ -426,11 +443,13 @@ static int reftable_stack_reload_maybe_reuse(struct reftable_stack *st,
 			goto out;
 		}
 
+retry:
 		free_names(names);
 		names = NULL;
 		free_names(names_after);
 		names_after = NULL;
-		close(fd);
+		if (fd >= 0)
+			close(fd);
 		fd = -1;
 
 		delay = delay + (delay * reftable_rand()) / UINT32_MAX + 1;
@@ -1710,11 +1729,6 @@ int reftable_stack_auto_compact(struct reftable_stack *st,
 	return 0;
 }
 
-struct reftable_compaction_stats *
-reftable_stack_compaction_stats(struct reftable_stack *st)
-{
-	return &st->stats;
-}
 
 int reftable_stack_read_ref(struct reftable_stack *st, const char *refname,
 			    struct reftable_ref_record *ref)

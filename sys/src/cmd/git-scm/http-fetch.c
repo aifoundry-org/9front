@@ -5,8 +5,9 @@
 #include "environment.h"
 #include "gettext.h"
 #include "hex.h"
-#include "http.h"
-#include "walker.h"
+#include "http-webfs.h"
+#include "packfile.h"
+#include "run-command.h"
 #include "setup.h"
 #include "strvec.h"
 #include "url.h"
@@ -16,82 +17,51 @@
 static const char http_fetch_usage[] = "git http-fetch "
 "[-c] [-t] [-a] [-v] [--recover] [-w ref] [--stdin | --packfile=hash | commit-id] url";
 
-static int fetch_using_walker(const char *raw_url, int get_verbosely,
-			      int get_recover, int commits, char **commit_id,
-			      const char **write_ref, int commits_on_stdin)
-{
-	char *url = NULL;
-	struct walker *walker;
-	int rc;
-
-	str_end_url_with_slash(raw_url, &url);
-
-	http_init(NULL, url, 0);
-
-	walker = get_http_walker(url);
-	walker->get_verbosely = get_verbosely;
-	walker->get_recover = get_recover;
-	walker->get_progress = 0;
-
-	rc = walker_fetch(walker, commits, commit_id, write_ref, url);
-
-	if (commits_on_stdin)
-		walker_targets_free(commits, commit_id, write_ref);
-
-	if (walker->corrupt_object_found) {
-		fprintf(stderr,
-"Some loose object were found to be corrupt, but they might be just\n"
-"a false '404 Not Found' error message sent with incorrect HTTP\n"
-"status code.  Suggest running 'git fsck'.\n");
-	}
-
-	walker_free(walker);
-	http_cleanup();
-	free(url);
-
-	return rc;
-}
-
+/* Only packfile URIs: webfs(4) gets the pack, index-pack takes it in. */
 static void fetch_single_packfile(struct object_id *packfile_hash,
 				  const char *url,
-				  const char **index_pack_args) {
-	struct http_pack_request *preq;
-	struct slot_results results;
-	int ret;
+				  const char **index_pack_args)
+{
+	struct child_process ip = CHILD_PROCESS_INIT;
+	struct strbuf tmpfile = STRBUF_INIT;
+	struct url_info ui;
+	FILE *f;
+	char *nurl;
+	int fd, ret;
 
 	http_init(NULL, url, 0);
 
-	preq = new_direct_http_pack_request(packfile_hash->hash, xstrdup(url));
-	if (!preq)
-		die("couldn't create http pack request");
-	preq->slot->results = &results;
-	preq->index_pack_args = index_pack_args;
-	preq->preserve_index_pack_stdout = 1;
-
-	if (start_active_slot(preq->slot)) {
-		run_active_slot(preq->slot);
-		if (results.curl_result != CURLE_OK &&
-		    results.http_code != 416) {
-			struct url_info url;
-			char *nurl = url_normalize(preq->url, &url);
-			if (!nurl || !git_env_bool("GIT_TRACE_REDACT", 1)) {
-				die("unable to get pack file '%s'\n%s", preq->url,
-				    curl_errorstr);
-			} else {
-				die("failed to get '%.*s' url from '%.*s' "
-				    "(full URL redacted due to GIT_TRACE_REDACT setting)\n%s",
-				    (int)url.scheme_len, url.url,
-				    (int)url.host_len, &url.url[url.host_off], curl_errorstr);
-			}
-		}
-	} else {
-		die("Unable to start request");
+	odb_pack_name(the_repository, &tmpfile, packfile_hash->hash, "pack");
+	strbuf_addstr(&tmpfile, ".temp");
+	f = fopen(tmpfile.buf, "w+");
+	if (!f)
+		die_errno("unable to open local file %s for pack", tmpfile.buf);
+	if (http_get_fp(url, f) != HTTP_OK) {
+		fclose(f);
+		unlink(tmpfile.buf);
+		nurl = url_normalize(url, &ui);
+		if (!nurl || !git_env_bool("GIT_TRACE_REDACT", 1))
+			die("unable to get pack file '%s'\n%s", url,
+			    http_errorstr);
+		die("failed to get '%.*s' url from '%.*s' "
+		    "(full URL redacted due to GIT_TRACE_REDACT setting)\n%s",
+		    (int)ui.scheme_len, ui.url,
+		    (int)ui.host_len, &ui.url[ui.host_off], http_errorstr);
 	}
 
-	if ((ret = finish_http_pack_request(preq)))
-		die("finish_http_pack_request gave result %d", ret);
-
-	release_http_pack_request(preq);
+	fd = xdup(fileno(f));
+	fclose(f);
+	if (lseek(fd, 0, SEEK_SET) < 0)
+		die_errno("unable to seek local file %s for pack", tmpfile.buf);
+	ip.git_cmd = 1;
+	ip.in = fd;
+	ip.out = 0;
+	strvec_pushv(&ip.args, index_pack_args);
+	ret = run_command(&ip);
+	unlink(tmpfile.buf);
+	if (ret)
+		die("index-pack of the pack from %s failed", url);
+	strbuf_release(&tmpfile);
 	http_cleanup();
 }
 
@@ -166,17 +136,7 @@ int cmd_main(int argc, const char **argv)
 
 	if (index_pack_args.nr)
 		die(_("the option '%s' requires '%s'"), "--index-pack-arg", "--packfile");
-
-	if (commits_on_stdin) {
-		commits = walker_targets_stdin(&commit_id, &write_ref);
-	} else {
-		commit_id = (char **) &argv[arg++];
-		commits = 1;
-	}
-
-	ret = fetch_using_walker(argv[arg], get_verbosely, get_recover,
-				 commits, commit_id, write_ref,
-				 commits_on_stdin);
+	die(_("dumb http transport is not supported"));
 
 out:
 	strvec_clear(&index_pack_args);

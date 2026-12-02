@@ -1607,8 +1607,8 @@ static int write_transaction_table(struct reftable_writer *writer, void *cb_data
 			struct reftable_ref_record ref = {
 				.refname = (char *)u->refname,
 				.value_type = REFTABLE_REF_SYMREF,
-				.value.symref = (char *)u->new_target,
 				.update_index = ts,
+				.value = { .symref = (char *)u->new_target },
 			};
 
 			ret = reftable_writer_add_ref(writer, &ref);

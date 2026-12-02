@@ -198,8 +198,6 @@ void transport_check_allowed(const char *type);
 /* Transfer the data as a thin pack if not null */
 #define TRANS_OPT_THIN "thin"
 
-/* Check the current value of the remote ref */
-#define TRANS_OPT_CAS "cas"
 
 /* Keep the pack that was transferred if not null */
 #define TRANS_OPT_KEEP "keep"
@@ -341,6 +339,9 @@ int transport_connect(struct transport *transport,
 
 /* Transport methods defined outside transport.c */
 int transport_helper_init(struct transport *transport, const char *name);
+/* As above for a url of protocol, given to the helper whole */
+int transport_helper_init_for(struct transport *transport, const char *name,
+			      const char *protocol);
 int bidirectional_transfer_loop(int input, int output);
 
 /* common methods used by transport.c and builtin/send-pack.c */

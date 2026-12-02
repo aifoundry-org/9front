@@ -15,8 +15,9 @@ int cmd_credential(int argc,
 		   struct repository *repo UNUSED)
 {
 	const char *op;
-	struct credential c = CREDENTIAL_INIT;
+	struct credential c;
 
+	credential_init(&c);
 	repo_config(the_repository, git_default_config, NULL);
 
 	show_usage_if_asked(argc, argv, usage_msg);

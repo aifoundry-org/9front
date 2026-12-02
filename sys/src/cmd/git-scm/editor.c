@@ -14,10 +14,6 @@
 #include "run-command.h"
 #include "sigchain.h"
 
-#ifndef DEFAULT_EDITOR
-#define DEFAULT_EDITOR "vi"
-#endif
-
 int is_terminal_dumb(void)
 {
 	const char *terminal = getenv("TERM");

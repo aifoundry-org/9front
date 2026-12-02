@@ -104,6 +104,7 @@ void packet_delim(int fd)
 		die_errno(_("unable to write delim packet"));
 }
 
+
 void packet_response_end(int fd)
 {
 	packet_trace("0002", 4, 1);

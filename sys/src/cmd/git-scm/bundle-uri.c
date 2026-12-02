@@ -85,55 +85,7 @@ int for_all_bundles_in_list(struct bundle_list *list,
 	return 0;
 }
 
-static int summarize_bundle(struct remote_bundle_info *info, void *data)
-{
-	FILE *fp = data;
-	fprintf(fp, "[bundle \"%s\"]\n", info->id);
-	if (info->uri)
-		fprintf(fp, "\turi = %s\n", info->uri);
-	else
-		fprintf(fp, "\t# uri = (missing)\n");
 
-	if (info->creationToken)
-		fprintf(fp, "\tcreationToken = %"PRIu64"\n", info->creationToken);
-	return 0;
-}
-
-void print_bundle_list(FILE *fp, struct bundle_list *list)
-{
-	const char *mode;
-
-	switch (list->mode) {
-	case BUNDLE_MODE_ALL:
-		mode = "all";
-		break;
-
-	case BUNDLE_MODE_ANY:
-		mode = "any";
-		break;
-
-	case BUNDLE_MODE_NONE:
-	default:
-		mode = "<unknown>";
-	}
-
-	fprintf(fp, "[bundle]\n");
-	fprintf(fp, "\tversion = %d\n", list->version);
-	fprintf(fp, "\tmode = %s\n", mode);
-
-	if (list->heuristic) {
-		int i;
-		for (i = 0; i < BUNDLE_HEURISTIC__COUNT; i++) {
-			if (heuristics[i].heuristic == list->heuristic) {
-				fprintf(fp, "\theuristic = %s\n",
-				       heuristics[list->heuristic].name);
-				break;
-			}
-		}
-	}
-
-	for_all_bundles_in_list(list, summarize_bundle, fp);
-}
 
 /**
  * Given a key-value pair, update the state of the given bundle list.

@@ -319,7 +319,6 @@ enum peel_status peel_object_ext(struct repository *r,
 struct object_list *object_list_insert(struct object *item,
 				       struct object_list **list_p);
 
-int object_list_contains(struct object_list *list, struct object *obj);
 
 void object_list_free(struct object_list **list);
 

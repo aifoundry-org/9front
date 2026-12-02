@@ -14,25 +14,11 @@
 #error "Required C99 support is in a test phase.  Please see git-compat-util.h for more details."
 #endif
 
-#ifdef USE_MSVC_CRTDBG
-/*
- * For these to work they must appear very early in each
- * file -- before most of the standard header files.
- */
-#include <stdlib.h>
-#include <crtdbg.h>
-#endif
-
 #include "compat/posix.h"
 
 struct strbuf;
 
-#if defined(__GNUC__) || defined(__clang__)
-#  define PRAGMA(pragma)           _Pragma(#pragma)
-#  define DISABLE_WARNING(warning) PRAGMA(GCC diagnostic ignored #warning)
-#else
 #  define DISABLE_WARNING(warning)
-#endif
 
 #undef FLEX_ARRAY
 #define FLEX_ARRAY /* empty - weather balloon to require C99 FAM */
@@ -119,31 +105,14 @@ struct strbuf;
     ((shift) < bitsizeof(a) && \
      (a) > maximum_unsigned_value_of_type(a) >> (shift))
 
-#ifdef __GNUC__
-#define TYPEOF(x) (__typeof__(x))
-#else
 #define TYPEOF(x)
-#endif
 
 #define MSB(x, bits) ((x) & TYPEOF(x)(~0ULL << (bitsizeof(x) - (bits))))
 #define HAS_MULTI_BITS(i)  ((i) & ((i) - 1))  /* checks if an integer has more than 1 bit set */
 
 #define DIV_ROUND_UP(n,d) (((n) + (d) - 1) / (d))
 
-/* Approximation of the length of the decimal representation of this type. */
-#define decimal_length(x)	((int)(sizeof(x) * 2.56 + 0.5) + 1)
 
-#if defined(NO_UNIX_SOCKETS) || !defined(GIT_WINDOWS_NATIVE)
-static inline int _have_unix_sockets(void)
-{
-#if defined(NO_UNIX_SOCKETS)
-	return 0;
-#else
-	return 1;
-#endif
-}
-#define have_unix_sockets _have_unix_sockets
-#endif
 
 /* Used by compat/win32/path-utils.h, and more */
 static inline int is_xplatform_dir_sep(int c)
@@ -151,22 +120,7 @@ static inline int is_xplatform_dir_sep(int c)
 	return c == '/' || c == '\\';
 }
 
-#if defined(__CYGWIN__)
-#include "compat/win32/path-utils.h"
-#endif
-#if defined(__MINGW32__)
-/* pull in Windows compatibility stuff */
-#include "compat/win32/path-utils.h"
-#include "compat/mingw.h"
-#elif defined(_MSC_VER)
-#include "compat/win32/path-utils.h"
-#include "compat/msvc.h"
-#endif
-
 /* used on Mac OS X */
-#ifdef PRECOMPOSE_UNICODE
-#include "compat/precompose_utf8.h"
-#else
 static inline const char *precompose_argv_prefix(int argc UNUSED,
 						 const char **argv UNUSED,
 						 const char *prefix)
@@ -179,24 +133,6 @@ static inline const char *precompose_string_if_needed(const char *in)
 }
 
 #define probe_utf8_pathname_composition()
-#endif
-
-#ifndef NO_OPENSSL
-#ifdef __APPLE__
-#undef __AVAILABILITY_MACROS_USES_AVAILABILITY
-#define __AVAILABILITY_MACROS_USES_AVAILABILITY 0
-#include <AvailabilityMacros.h>
-#undef DEPRECATED_ATTRIBUTE
-#define DEPRECATED_ATTRIBUTE
-#undef __AVAILABILITY_MACROS_USES_AVAILABILITY
-#endif
-#include <openssl/ssl.h>
-#include <openssl/err.h>
-#endif
-
-#ifdef HAVE_SYSINFO
-# include <sys/sysinfo.h>
-#endif
 
 #ifndef PATH_SEP
 #define PATH_SEP ':'
@@ -271,11 +207,7 @@ static inline int git_offset_1st_component(const char *path)
 
 #ifndef is_path_owned_by_current_user
 
-#ifdef __TANDEM
-#define ROOT_UID 65535
-#else
 #define ROOT_UID 0
-#endif
 
 /*
  * Do not use this function when
@@ -354,47 +286,15 @@ static inline int git_has_dir_sep(const char *path)
 #define query_user_email() NULL
 #endif
 
-#ifdef __TANDEM
-#include <floss.h(floss_execl,floss_execlp,floss_execv,floss_execvp)>
-#include <floss.h(floss_getpwuid)>
-#ifndef NSIG
-/*
- * NonStop NSE and NSX do not provide NSIG. SIGGUARDIAN(99) is the highest
- * known, by detective work using kill -l as a list is all signals
- * instead of signal.h where it should be.
- */
-# define NSIG 100
-#endif
-#endif
-
-#if defined(__HP_cc) && (__HP_cc >= 61000)
-#define NORETURN __attribute__((noreturn))
-#define NORETURN_PTR
-#elif defined(__GNUC__) && !defined(NO_NORETURN)
-#define NORETURN __attribute__((__noreturn__))
-#define NORETURN_PTR __attribute__((__noreturn__))
-#elif defined(_MSC_VER)
-#define NORETURN __declspec(noreturn)
-#define NORETURN_PTR
-#else
 #define NORETURN
 #define NORETURN_PTR
-#ifndef __GNUC__
 #ifndef __attribute__
 #define __attribute__(x)
 #endif
-#endif
-#endif
 
 /* The sentinel attribute is valid from gcc version 4.0 */
-#if defined(__GNUC__) && (__GNUC__ >= 4)
-#define LAST_ARG_MUST_BE_NULL __attribute__((sentinel))
-/* warn_unused_result exists as of gcc 3.4.0, but be lazy and check 4.0 */
-#define RESULT_MUST_BE_USED __attribute__ ((warn_unused_result))
-#else
 #define LAST_ARG_MUST_BE_NULL
 #define RESULT_MUST_BE_USED
-#endif
 
 /*
  * MAYBE_UNUSED marks a function parameter that may be unused, but
@@ -429,33 +329,11 @@ void show_usage_if_asked(int ac, const char **av, const char *err);
 
 NORETURN void you_still_use_that(const char *command_name, const char *hint);
 
-#ifndef NO_OPENSSL
-#ifdef APPLE_COMMON_CRYPTO
-#include "compat/apple-common-crypto.h"
-#else
-#include <openssl/evp.h>
-#include <openssl/hmac.h>
-#endif /* APPLE_COMMON_CRYPTO */
-#include <openssl/x509v3.h>
-#endif /* NO_OPENSSL */
-
-#ifdef HAVE_OPENSSL_CSPRNG
-#include <openssl/rand.h>
-#endif
-
 /*
  * Let callers be aware of the constant return value; this can help
  * gcc with -Wuninitialized analysis. We restrict this trick to gcc, though,
  * because other compilers may be confused by this.
  */
-#if defined(__GNUC__)
-static inline int const_error(void)
-{
-	return -1;
-}
-#define error(...) (error(__VA_ARGS__), const_error())
-#define error_errno(...) (error_errno(__VA_ARGS__), const_error())
-#endif
 
 typedef void (*report_fn)(const char *, va_list params);
 
@@ -567,53 +445,15 @@ static inline bool strip_suffix(const char *str, const char *suffix,
 	memcpy(_swap_b_ptr, _swap_buffer, sizeof(a));		\
 } while (0)
 
-#ifdef NO_MMAP
-
 /* This value must be multiple of (pagesize * 2) */
 #define DEFAULT_PACKED_GIT_WINDOW_SIZE (1 * 1024 * 1024)
 
-#else /* NO_MMAP */
-
-/* This value must be multiple of (pagesize * 2) */
-#define DEFAULT_PACKED_GIT_WINDOW_SIZE \
-	(sizeof(void*) >= 8 \
-		?  1 * 1024 * 1024 * 1024 \
-		: 32 * 1024 * 1024)
-
-#endif /* NO_MMAP */
-
-#ifdef NO_ST_BLOCKS_IN_STRUCT_STAT
 #define on_disk_bytes(st) ((st).st_size)
-#else
-#define on_disk_bytes(st) ((st).st_blocks * 512)
-#endif
 
 #define DEFAULT_PACKED_GIT_LIMIT \
 	((1024L * 1024L) * (size_t)(sizeof(void*) >= 8 ? (32 * 1024L * 1024L) : 256))
 
-#ifdef _MSC_VER
-  /*
-   * When traversing into too-deep trees, Visual C-compiled Git seems to
-   * run into some internal stack overflow detection in the
-   * `RtlpAllocateHeap()` function that is called from within
-   * `git_inflate_init()`'s call tree. The following value seems to be
-   * low enough to avoid that by letting Git exit with an error before
-   * the stack overflow can occur.
-   */
-#define DEFAULT_MAX_ALLOWED_TREE_DEPTH 512
-#elif defined(GIT_WINDOWS_NATIVE) && defined(__clang__) && defined(__aarch64__)
-  /*
-   * Similar to Visual C, it seems that on Windows/ARM64 the clang-based
-   * builds have a smaller stack space available. When running out of
-   * that stack space, a `STATUS_STACK_OVERFLOW` is produced. When the
-   * Git command was run from an MSYS2 Bash, this unfortunately results
-   * in an exit code 127. Let's prevent that by lowering the maximal
-   * tree depth; This value seems to be low enough.
-   */
-#define DEFAULT_MAX_ALLOWED_TREE_DEPTH 1280
-#else
 #define DEFAULT_MAX_ALLOWED_TREE_DEPTH 2048
-#endif
 
 int git_open_cloexec(const char *name, int flags);
 #define git_open(name) git_open_cloexec(name, O_RDONLY)
@@ -623,9 +463,6 @@ int git_open_cloexec(const char *name, int flags);
  * Help Clang; GCC generates the same instructions for both variants on
  * x64 and aarch64.
  */
-#ifdef __clang__
-#define st_add_overflow __builtin_add_overflow
-#else
 static inline bool st_add_overflow(size_t a, size_t b, size_t *out)
 {
 	if (unsigned_add_overflows(a, b))
@@ -633,7 +470,6 @@ static inline bool st_add_overflow(size_t a, size_t b, size_t *out)
 	*out = a + b;
 	return false;
 }
-#endif
 
 static inline size_t st_add(size_t a, size_t b)
 {
@@ -945,24 +781,6 @@ static inline bool skip_iprefix_impl(const char *str, const char *prefix,
 	return false;
 }
 
-/*
- * Like skip_prefix_mem, but compare case-insensitively. Note that the
- * comparison is done via tolower(), so it is strictly ASCII (no multi-byte
- * characters or locale-specific conversions).
- */
-static inline bool skip_iprefix_mem(const char *buf, size_t len,
-				   const char *prefix,
-				   const char **out, size_t *outlen)
-{
-	do {
-		if (!*prefix) {
-			*out = buf;
-			*outlen = len;
-			return true;
-		}
-	} while (len-- > 0 && tolower(*buf++) == tolower(*prefix++));
-	return false;
-}
 
 static inline int strtoul_ui(char const *s, int base, unsigned int *result)
 {
@@ -1006,22 +824,9 @@ static inline int regexec_buf(const regex_t *preg, const char *buf, size_t size,
 	return regexec(preg, buf, nmatch, pmatch, eflags | REG_STARTEND);
 }
 
-#ifdef USE_ENHANCED_BASIC_REGULAR_EXPRESSIONS
-int git_regcomp(regex_t *preg, const char *pattern, int cflags);
-#define regcomp git_regcomp
-#endif
-
-#ifndef DIR_HAS_BSD_GROUP_SEMANTICS
 # define FORCE_DIR_SET_GID S_ISGID
-#else
-# define FORCE_DIR_SET_GID 0
-#endif
 
-#ifdef UNRELIABLE_FSTAT
-#define fstat_is_reliable() 0
-#else
 #define fstat_is_reliable() 1
-#endif
 
 /* usage.c: only to be used for testing BUG() implementation (see test-tool) */
 extern int BUG_exit_code;
@@ -1043,15 +848,7 @@ void bug_fl(const char *file, int line, const char *fmt, ...);
 } while (0)
 
 #ifndef FSYNC_METHOD_DEFAULT
-#ifdef __APPLE__
-#define FSYNC_METHOD_DEFAULT FSYNC_METHOD_WRITEOUT_ONLY
-#else
 #define FSYNC_METHOD_DEFAULT FSYNC_METHOD_FSYNC
-#endif
-#endif
-
-#ifndef SHELL_PATH
-# define SHELL_PATH "/bin/sh"
 #endif
 
 /*
@@ -1115,12 +912,8 @@ static inline void *container_of_or_null_offset(void *ptr, size_t offset)
  * @ptr is subject to multiple evaluation since we can't rely on __typeof__
  * everywhere.
  */
-#if defined(__GNUC__) /* clang sets this, too */
-#define OFFSETOF_VAR(ptr, member) offsetof(__typeof__(*ptr), member)
-#else /* !__GNUC__ */
 #define OFFSETOF_VAR(ptr, member) \
 	((uintptr_t)&(ptr)->member - (uintptr_t)(ptr))
-#endif /* !__GNUC__ */
 
 /*
  * Prevent an overly clever compiler from optimizing an expression
@@ -1131,12 +924,6 @@ static inline void *container_of_or_null_offset(void *ptr, size_t offset)
  */
 #define NOT_CONSTANT(expr) ((expr) || false_but_the_compiler_does_not_know_it_)
 extern int false_but_the_compiler_does_not_know_it_;
-
-#ifdef CHECK_ASSERTION_SIDE_EFFECTS
-#undef assert
-extern int not_supposed_to_survive;
-#define assert(expr) ((void)(not_supposed_to_survive || (expr)))
-#endif /* CHECK_ASSERTION_SIDE_EFFECTS */
 
 #endif
 

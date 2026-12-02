@@ -33,10 +33,6 @@ struct type_and_oid_list {
 	int maybe_interesting;
 };
 
-#define TYPE_AND_OID_LIST_INIT { \
-	.type = OBJ_NONE, 	 \
-	.oids = OID_ARRAY_INIT	 \
-}
 
 struct path_walk_context {
 	/**
@@ -844,11 +840,6 @@ int walk_objects_by_path(struct path_walk_info *info)
 	return ret;
 }
 
-void path_walk_info_init(struct path_walk_info *info)
-{
-	struct path_walk_info empty = PATH_WALK_INFO_INIT;
-	memcpy(info, &empty, sizeof(empty));
-}
 
 void path_walk_info_clear(struct path_walk_info *info)
 {

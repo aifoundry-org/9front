@@ -1,13 +1,6 @@
 #ifndef THREAD_COMPAT_H
 #define THREAD_COMPAT_H
 
-#ifndef NO_PTHREADS
-#include <pthread.h>
-
-#define HAVE_THREADS 1
-
-#else
-
 #define HAVE_THREADS 0
 
 /*
@@ -47,8 +40,6 @@ int dummy_pthread_create(pthread_t *pthread, const void *attr,
 int dummy_pthread_join(pthread_t pthread, void **retval);
 
 int dummy_pthread_init(void *);
-
-#endif
 
 int online_cpus(void);
 int init_recursive_mutex(pthread_mutex_t*);

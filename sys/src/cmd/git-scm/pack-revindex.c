@@ -197,11 +197,14 @@ static size_t ridx_min_size(const struct git_hash_algo *algo)
 	return RIDX_HEADER_SIZE + (2 * algo->rawsz);
 }
 
+/* Plan 9 compilers pad structs to 8 bytes; this one is on disk */
+#pragma pack x4
 struct revindex_header {
 	uint32_t signature;
 	uint32_t version;
 	uint32_t hash_id;
 };
+#pragma pack off
 
 static int load_revindex_from_disk(const struct git_hash_algo *algo,
 				   char *revindex_name,

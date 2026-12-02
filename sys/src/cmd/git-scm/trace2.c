@@ -394,31 +394,7 @@ void trace2_cmd_error_va_fl(const char *file, int line, const char *fmt,
 			tgt_j->pfn_error_va_fl(file, line, fmt, ap);
 }
 
-void trace2_cmd_path_fl(const char *file, int line, const char *pathname)
-{
-	struct tr2_tgt *tgt_j;
-	int j;
 
-	if (!trace2_enabled)
-		return;
-
-	for_each_wanted_builtin (j, tgt_j)
-		if (tgt_j->pfn_command_path_fl)
-			tgt_j->pfn_command_path_fl(file, line, pathname);
-}
-
-void trace2_cmd_ancestry_fl(const char *file, int line, const char **parent_names)
-{
-	struct tr2_tgt *tgt_j;
-	int j;
-
-	if (!trace2_enabled)
-		return;
-
-	for_each_wanted_builtin (j, tgt_j)
-		if (tgt_j->pfn_command_ancestry_fl)
-			tgt_j->pfn_command_ancestry_fl(file, line, parent_names);
-}
 
 void trace2_cmd_name_fl(const char *file, int line, const char *name)
 {
@@ -571,36 +547,6 @@ void trace2_child_exit_fl(const char *file, int line, struct child_process *cmd,
 						 us_elapsed_child);
 }
 
-void trace2_child_ready_fl(const char *file, int line,
-			   struct child_process *cmd,
-			   const char *ready)
-{
-	struct tr2_tgt *tgt_j;
-	int j;
-	uint64_t us_now;
-	uint64_t us_elapsed_absolute;
-	uint64_t us_elapsed_child;
-
-	if (!trace2_enabled)
-		return;
-
-	us_now = getnanotime() / 1000;
-	us_elapsed_absolute = tr2tls_absolute_elapsed(us_now);
-
-	if (cmd->trace2_child_us_start)
-		us_elapsed_child = us_now - cmd->trace2_child_us_start;
-	else
-		us_elapsed_child = 0;
-
-	for_each_wanted_builtin (j, tgt_j)
-		if (tgt_j->pfn_child_ready_fl)
-			tgt_j->pfn_child_ready_fl(file, line,
-						  us_elapsed_absolute,
-						  cmd->trace2_child_id,
-						  cmd->pid,
-						  ready,
-						  us_elapsed_child);
-}
 
 int trace2_exec_fl(const char *file, int line, const char *exe,
 		   const char **argv)
@@ -651,108 +597,7 @@ void trace2_exec_result_fl(const char *file, int line, int exec_id, int code)
 				file, line, us_elapsed_absolute, exec_id, code);
 }
 
-void trace2_thread_start_fl(const char *file, int line, const char *thread_base_name)
-{
-	struct tr2_tgt *tgt_j;
-	int j;
-	uint64_t us_now;
-	uint64_t us_elapsed_absolute;
 
-	if (!trace2_enabled)
-		return;
-
-	if (tr2tls_is_main_thread()) {
-		/*
-		 * We should only be called from the new thread's thread-proc,
-		 * so this is technically a bug.  But in those cases where the
-		 * main thread also runs the thread-proc function (or when we
-		 * are built with threading disabled), we need to allow it.
-		 *
-		 * Convert this call to a region-enter so the nesting looks
-		 * correct.
-		 */
-		trace2_region_enter_printf_fl(file, line, NULL, NULL, NULL,
-					      "thread-proc on main: %s",
-					      thread_base_name);
-		return;
-	}
-
-	us_now = getnanotime() / 1000;
-	us_elapsed_absolute = tr2tls_absolute_elapsed(us_now);
-
-	tr2tls_create_self(thread_base_name, us_now);
-
-	for_each_wanted_builtin (j, tgt_j)
-		if (tgt_j->pfn_thread_start_fl)
-			tgt_j->pfn_thread_start_fl(file, line,
-						   us_elapsed_absolute);
-}
-
-void trace2_thread_exit_fl(const char *file, int line)
-{
-	struct tr2_tgt *tgt_j;
-	int j;
-	uint64_t us_now;
-	uint64_t us_elapsed_absolute;
-	uint64_t us_elapsed_thread;
-
-	if (!trace2_enabled)
-		return;
-
-	if (tr2tls_is_main_thread()) {
-		/*
-		 * We should only be called from the exiting thread's
-		 * thread-proc, so this is technically a bug.  But in
-		 * those cases where the main thread also runs the
-		 * thread-proc function (or when we are built with
-		 * threading disabled), we need to allow it.
-		 *
-		 * Convert this call to a region-leave so the nesting
-		 * looks correct.
-		 */
-		trace2_region_leave_printf_fl(file, line, NULL, NULL, NULL,
-					      "thread-proc on main");
-		return;
-	}
-
-	us_now = getnanotime() / 1000;
-	us_elapsed_absolute = tr2tls_absolute_elapsed(us_now);
-
-	/*
-	 * Clear any unbalanced regions and then get the relative time
-	 * for the outer-most region (which we pushed when the thread
-	 * started).  This gives us the run time of the thread.
-	 */
-	tr2tls_pop_unwind_self();
-	us_elapsed_thread = tr2tls_region_elasped_self(us_now);
-
-	/*
-	 * Some timers want per-thread details.  If this thread used
-	 * one of those timers, emit the details now.
-	 *
-	 * Likewise for counters.
-	 */
-	tr2_emit_per_thread_timers(tr2_tgt_emit_a_timer);
-	tr2_emit_per_thread_counters(tr2_tgt_emit_a_counter);
-
-	/*
-	 * Add stopwatch timer and counter data from the current
-	 * (non-main) thread to the final totals.  (We'll accumulate
-	 * data for the main thread later during "atexit".)
-	 */
-	tr2tls_lock();
-	tr2_update_final_timers();
-	tr2_update_final_counters();
-	tr2tls_unlock();
-
-	for_each_wanted_builtin (j, tgt_j)
-		if (tgt_j->pfn_thread_exit_fl)
-			tgt_j->pfn_thread_exit_fl(file, line,
-						  us_elapsed_absolute,
-						  us_elapsed_thread);
-
-	tr2tls_unset_self();
-}
 
 void trace2_def_param_fl(const char *file, int line, const char *param,
 			 const char *value, const struct key_value_info *kvi)
@@ -1005,27 +850,7 @@ void trace2_printf_fl(const char *file, int line, const char *fmt, ...)
 	va_end(ap);
 }
 
-void trace2_timer_start(enum trace2_timer_id tid)
-{
-	if (!trace2_enabled)
-		return;
 
-	if (tid < 0 || tid >= TRACE2_NUMBER_OF_TIMERS)
-		BUG("trace2_timer_start: invalid timer id: %d", tid);
-
-	tr2_start_timer(tid);
-}
-
-void trace2_timer_stop(enum trace2_timer_id tid)
-{
-	if (!trace2_enabled)
-		return;
-
-	if (tid < 0 || tid >= TRACE2_NUMBER_OF_TIMERS)
-		BUG("trace2_timer_stop: invalid timer id: %d", tid);
-
-	tr2_stop_timer(tid);
-}
 
 void trace2_counter_add(enum trace2_counter_id cid, uint64_t value)
 {

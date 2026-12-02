@@ -240,11 +240,6 @@ reftable_merged_table_max_update_index(struct reftable_merged_table *mt)
 	return mt->max;
 }
 
-uint64_t
-reftable_merged_table_min_update_index(struct reftable_merged_table *mt)
-{
-	return mt->min;
-}
 
 int merged_table_init_iter(struct reftable_merged_table *mt,
 			   struct reftable_iterator *it,
@@ -304,11 +299,6 @@ int reftable_merged_table_init_ref_iterator(struct reftable_merged_table *mt,
 	return merged_table_init_iter(mt, it, REFTABLE_BLOCK_TYPE_REF);
 }
 
-int reftable_merged_table_init_log_iterator(struct reftable_merged_table *mt,
-					    struct reftable_iterator *it)
-{
-	return merged_table_init_iter(mt, it, REFTABLE_BLOCK_TYPE_LOG);
-}
 
 enum reftable_hash reftable_merged_table_hash_id(struct reftable_merged_table *mt)
 {

@@ -147,7 +147,6 @@ int cmd_backfill(int argc, const char **argv, const char *prefix, struct reposit
 		.current_batch = OID_ARRAY_INIT,
 		.min_batch_size = 50000,
 		.sparse = -1,
-		.revs = REV_INFO_INIT,
 		.include_edges = 1,
 	};
 	struct option options[] = {
@@ -161,6 +160,7 @@ int cmd_backfill(int argc, const char **argv, const char *prefix, struct reposit
 	};
 	struct repo_config_values *cfg = repo_config_values(the_repository);
 
+	rev_info_init(&ctx.revs);
 	show_usage_with_options_if_asked(argc, argv,
 					 builtin_backfill_usage, options);
 

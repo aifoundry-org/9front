@@ -298,26 +298,11 @@ uint64_t xdl_hash_record_with_whitespace(uint8_t const **data,
  * Compiler reassociation barrier: pretend to modify X and Y to disallow
  * changing evaluation order with respect to following uses of X and Y.
  */
-#ifdef __GNUC__
-#define REASSOC_FENCE(x, y) __asm__("" : "+r"(x), "+r"(y))
-#else
 #define REASSOC_FENCE(x, y)
-#endif
 
 uint64_t xdl_hash_record_verbatim(uint8_t const **data, uint8_t const *top) {
 	uint64_t ha = 5381, c0, c1;
 	uint8_t const *ptr = *data;
-#if 0
-	/*
-	 * The baseline form of the optimized loop below. This is the djb2
-	 * hash (the above function uses a variant with XOR instead of ADD).
-	 */
-	for (; ptr < top && *ptr != '\n'; ptr++) {
-		ha += (ha << 5);
-		ha += (uint64_t) *ptr;
-	}
-	*data = ptr < top ? ptr + 1: ptr;
-#else
 	/* Process two characters per iteration. */
 	if (top - ptr >= 2) do {
 		if ((c0 = ptr[0]) == '\n') {
@@ -354,7 +339,6 @@ uint64_t xdl_hash_record_verbatim(uint8_t const **data, uint8_t const *top) {
 		REASSOC_FENCE(c0, ha);
 		ha = ha * 32 + c0;
 	}
-#endif
 	return ha;
 }
 
