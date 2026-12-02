@@ -1,5 +1,7 @@
 # a pool that must not be mapped is left out, like the BeagleV-Fire's
-# uncached aliases of RAM; disabled nodes don't count
+# uncached aliases of RAM; disabled nodes don't count.  QEMU before
+# 10.0 puts the DTB, which the kernel reserves, below 3GiB, splitting
+# the first bank, so its start and end are matched separately.
 MEM=2G
 dts() {
 	sed -e 's/reg = <0x00 0x80000000 0x00 0x80000000>;/reg = <0x00 0x80000000 0x00 0x40000000>;/' -e '$d'
@@ -35,7 +37,8 @@ Y
 script() {
 	cat <<'X'
 want "meminit: uzero 0x100000000"
-want "meminit: bank 0x80800000-0xe0000000"
+want "meminit: bank 0x80800000"
+want "-0xe0000000"
 want "meminit: bank 0xf0000000-"
 rc
 has {awk '$2 == "memory" { if($1 > 1800000000 && $1 <= 1879048192) print "memory ok"; else print "memory " $1 }' /dev/swap} "memory ok"
