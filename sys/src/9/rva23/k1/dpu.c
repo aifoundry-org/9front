@@ -407,14 +407,17 @@ dpuinit(void)
 		return;
 	}
 	/*
-	 * The reservation itself, through an uncached device mapping, so
-	 * what is really in DRAM can be read and written independently of
-	 * both the CPU's own framebuffer mapping and the display's fetch.
+	 * The reservation itself, through its uncached alias, so what is
+	 * really in DRAM can be read and written independently of both
+	 * the CPU's own framebuffer mapping and the display's fetch.
 	 */
 	win[Wfb].phys = b;
 	win[Wfb].size = win[Wfb].limit = s;
 	for(i = 0; i < Nwin; i++){
-		win[i].va = vmap(win[i].phys, win[i].size);
+		if(i == Wfb)
+			win[i].va = mmuuncache((void*)(uintptr)b, s);
+		else
+			win[i].va = vmap(win[i].phys, win[i].size);
 		if(win[i].va == nil){
 			print("dpu: can't map %s\n", win[i].name);
 			return;

@@ -1,8 +1,8 @@
 /*
  * The kernel's view of physical memory: the boot page tables that
- * identity-map it (kmapram), each hart's root table (mmu1init), device
- * mappings (vmap) and uncached DMA memory (mmuuncache).  A board
- * directory with a different address map supplies its own addrmap.c.
+ * identity-map it (kmapram), each hart's root table (mmu1init) and
+ * device mappings (vmap).  A board directory with a different address
+ * map supplies its own addrmap.c.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -41,7 +41,9 @@ ramslot(uintptr pa)
 /*
  * Identity-map [0, UZERO): GiB slots holding RAM through L2 tables
  * of 2MiB leaves, the first 6 slots (devices) with 1GiB leaves; other
- * slots stay unmapped.
+ * slots stay unmapped.  Then the uncached alias of RAM (kmapuc).
+ * Nothing edits these tables later, so the harts' copies of sv39
+ * (mmu1init) never go stale.
  */
 void
 kmapram(void)
@@ -54,12 +56,6 @@ kmapram(void)
 	for(i = 0; i < UZERO/PGLSZ(2); i++){
 		pa = i*PGLSZ(2);
 		if(ramslot(pa)){
-			/*
-			 * Every hart's mmutop is a by-value copy of sv39, so
-			 * the shared L2 table means a later mmuuncache() that
-			 * edits an L2/L3 entry is seen by all harts with only
-			 * a TLB shootdown (see mmuuncache).
-			 */
 			l2 = bootptpage();
 			for(j = 0; j < 512; j++)
 				l2[j] = PA2PTE(pa + j*PGLSZ(1)) | 0xcf;
@@ -67,6 +63,7 @@ kmapram(void)
 		} else if(i < 6)
 			sv39[i] = PA2PTE(pa) | 0xcf;
 	}
+	kmapuc();
 
 	wsatp(((uintptr)sv39>>12)|(8ULL<<60));
 }

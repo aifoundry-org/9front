@@ -2253,13 +2253,13 @@ dpuk3mode(uvlong addr, ulong stride)
  * dpuk3fbaddr() cannot fail gracefully; if the reservation can't be
  * satisfied, boot stops here with a panic, not a nil return.
  *
- * There is deliberately no separate mapping step for the framebuffer
- * itself: vmap() is only for physical ranges outside the kernel's
- * normal linear RAM mapping (device/MMIO registers). Memory from
- * xspanalloc() is ordinary kernel RAM, already KADDR-mapped the
- * moment it's allocated -- the pointer xspanalloc() returns is kept
- * (fbkaddr) alongside its PADDR() (fbaddr, for the DPU's base_addr
- * register), since writing pixel data needs the kernel-virtual side.
+ * There is deliberately no vmap() of the framebuffer: vmap() is only
+ * for physical ranges outside the kernel's normal linear RAM mapping
+ * (device/MMIO registers). Memory from xspanalloc() is ordinary
+ * kernel RAM; the non-cacheable alias mmuuncache() returns for it is
+ * kept (fbkaddr) alongside its PADDR() (fbaddr, for the DPU's
+ * base_addr register), since writing pixel data needs the
+ * kernel-virtual side.
  */
 
 static uvlong fbaddr;
@@ -2274,7 +2274,7 @@ static void *fbkaddr;
 uvlong
 dpuk3fbaddr(int w, int h, int stride)
 {
-	void *v;
+	void *v, *uv;
 
 	if(fbaddr != 0)
 		return fbaddr;
@@ -2282,22 +2282,25 @@ dpuk3fbaddr(int w, int h, int stride)
 	/* panics on failure -- see STATUS note above, not a nil return */
 	v = xspanalloc(FbReserve, BY2PG, 0);
 
-	/* Mark this range non-cacheable in place via mmuuncache() (uncache.c).
-	 * The display DMAs from here and this SoC is not coherent: without
-	 * this, every CPU write would need an explicit cachedwbinvse()
-	 * before the DPU can see it -- too costly once devdraw/screeninit()
-	 * are driving this buffer continuously. xspanalloc() above already
-	 * aligns to BY2PG and FbReserve is BY2PG-aligned by construction,
-	 * meeting mmuuncache()'s alignment requirement. */
-	if(mmuuncache(v, FbReserve) == nil)
+	/* Draw through the range's non-cacheable alias from mmuuncache()
+	 * (uncache.c). The display DMAs from here and this SoC is not
+	 * coherent: without it, every CPU write would need an explicit
+	 * cachedwbinvse() before the DPU can see it -- too costly once
+	 * devdraw/screeninit() are driving this buffer continuously.
+	 * xspanalloc() above already aligns to BY2PG, meeting
+	 * mmuuncache()'s alignment requirement. */
+	uv = mmuuncache(v, FbReserve);
+	if(uv == nil){
 		print("dpuk3fb: mmuuncache failed, framebuffer stays cached "
 			"(writes need an explicit cache flush)\n");
+		uv = v;
+	}
 
-	fbkaddr = v;
+	fbkaddr = uv;
 	fbaddr = PADDR(v);
 	screenfb(fbaddr, fbkaddr, w, h, stride);
 	print("dpuk3fb: reserved %d bytes, kaddr %#p paddr %#llux\n",
-		FbReserve, v, fbaddr);
+		FbReserve, fbkaddr, fbaddr);
 	return fbaddr;
 }
 

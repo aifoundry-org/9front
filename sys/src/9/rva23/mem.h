@@ -66,6 +66,12 @@
  */
 #define iskaddr(a) (((uintptr)(a)) < uzero)
 
+/*
+ * RAM's non-cacheable alias, in the upper half of the address space,
+ * for uncached DMA memory (see uncache.c).
+ */
+#define	UCZERO		(-(1ULL<<(EVASHIFT-1)))
+
 /* shared kernel page table for TTBR1 */
 #define L1		(L1TOP-L1SIZE)
 #define L1SIZE		((L1TABLES+PTLEVELS-2)*BY2PG)
