@@ -301,7 +301,6 @@ vlong	sbihartstatus(uvlong hartid);
 vlong	sbihartstop(void);
 vlong	sbihartsuspend(void);
 vlong	sbiprobeext(uvlong);
-vlong	sbiremotesfencevma(uvlong *hartmask, uvlong start, uvlong size);
 void	sbireset(ulong type, ulong reason);
 vlong	sbisendipi(uvlong map[]);
 void	sbisettimer(uvlong);
