@@ -14,6 +14,8 @@ enum {
 	PLICSIZE	= 0x04000000,	/* the most the spec decodes */
 	Maxsrc		= 1024,		/* source ids 1..1023 */
 	Defprio		= 1,
+	Ntrips		= 64,		/* claims per plicirq */
+	Nstorm		= 1000,		/* plicirqs in a row that use them all */
 };
 
 extern uintptr setsie(uintptr);
@@ -23,6 +25,7 @@ static Vctl *vctl[Maxsrc];
 static Plic *plic;
 static uint nsrc;	/* 1 + riscv,ndev */
 static int sctx;	/* the boot hart's S-mode context */
+static int storms;	/* plicirqs in a row that ran out of trips */
 
 void
 plicinit(void)
@@ -75,7 +78,9 @@ plicinit(void)
  *  and silently stop the clock).  Per the PLIC spec the gateway re-forwards
  *  a level-triggered source after each completion as long as the source
  *  line stays high, so a misbehaving device drives this loop indefinitely
- *  unless we break out and disable the source.
+ *  unless we break out.  Running out of trips alone is no storm: a busy
+ *  device can do that, so a source is only masked when it keeps the
+ *  loop full Nstorm times in a row.
  */
 int
 plicirq(Ureg *ureg)
@@ -85,7 +90,7 @@ plicirq(Ureg *ureg)
 	int trips;
 
 	m->intr++;
-	trips = 64;
+	trips = Ntrips;
 	while((id = plic->context[sctx].claimcompl) != 0){
 		if(id < nsrc){
 			v = vctl[id];
@@ -106,21 +111,20 @@ plicirq(Ureg *ureg)
 		}
 		plic->context[sctx].claimcompl = id;
 		coherence();
-		if(--trips <= 0){
-			/*
-			 * Either a real storm or a handler that isn't actually
-			 * de-asserting the source.  Mask this source and bail so
-			 * the rest of the system can keep running long enough to
-			 * print and reboot.
-			 */
-			if(id < nsrc){
-				plic->prio[id] = 0;
-				plic->enabits[sctx][id/32] &= ~(1u << (id & 31));
-				coherence();
-			}
-			iprint("plic: irq %ud storm, masking source\n", id);
+		if(--trips <= 0)
 			break;
+	}
+	if(trips > 0)
+		storms = 0;
+	else if(++storms >= Nstorm){
+		/* a stuck line or a handler that doesn't clear it */
+		if(id < nsrc){
+			plic->prio[id] = 0;
+			plic->enabits[sctx][id/32] &= ~(1u << (id & 31));
+			coherence();
 		}
+		storms = 0;
+		iprint("plic: irq %ud storm, masking source\n", id);
 	}
 	/*
 	 * a handler may have readied a proc that another (idle) cpu should

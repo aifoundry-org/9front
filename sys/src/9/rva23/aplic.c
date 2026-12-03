@@ -45,6 +45,9 @@ enum {
 
 	Domainsize	= 0x8000,
 
+	Ntrips		= 64,		/* claims per aplicirq */
+	Nstorm		= 1000,		/* aplicirqs in a row that use them all */
+
 	/* domaincfg */
 	Ie		= 1<<8,		/* domain interrupt enable */
 	Dm		= 1<<2,		/* delivery mode: MSI */
@@ -80,6 +83,7 @@ static uchar srcmode[Ngintr];
 static u32int *regs;
 static uint nsrc;
 static int mhart;		/* APLIC hart index all MSIs are routed to */
+static int storms;		/* aplicirqs in a row that ran out of trips */
 
 void
 aplicinit(void)
@@ -126,7 +130,8 @@ aplicinit(void)
  *
  *  Iteration is bounded, as in plic.c: a source that immediately
  *  re-raises can otherwise pin the cpu here with sstatus.SIE=0,
- *  silently stopping the clock.
+ *  silently stopping the clock.  As there, a source is only masked
+ *  when it keeps the loop full Nstorm times in a row.
  */
 int
 aplicirq(Ureg *ureg)
@@ -136,7 +141,7 @@ aplicirq(Ureg *ureg)
 	int trips;
 
 	m->intr++;
-	trips = 64;
+	trips = Ntrips;
 	while((id = stopeiclaim() >> 16) != 0){
 		v = id < Ngintr? vctl[id]: nil;
 		if(v == nil){
@@ -159,14 +164,18 @@ aplicirq(Ureg *ureg)
 			&& regs[Inclrip + id/32] & 1<<(id%32))
 				regs[Setipnum] = id;
 		}
-		if(--trips <= 0){
-			if(id >= Firstirq && id <= nsrc){
-				regs[Sourcecfg + (id-1)] = Sminactive;
-			}
-			iprint("aplic: irq %ud storm, masking source\n", id);
-			break;
-		}
 		coherence();
+		if(--trips <= 0)
+			break;
+	}
+	if(trips > 0)
+		storms = 0;
+	else if(++storms >= Nstorm){
+		/* a stuck line or a handler that doesn't clear it */
+		if(id >= Firstirq && id <= nsrc)
+			regs[Sourcecfg + (id-1)] = Sminactive;
+		storms = 0;
+		iprint("aplic: irq %ud storm, masking source\n", id);
 	}
 	idlewake();
 	return 0;
