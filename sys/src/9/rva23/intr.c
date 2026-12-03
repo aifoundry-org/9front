@@ -16,6 +16,10 @@ static int (*irqfn)(Ureg*);
 static void (*enablefn)(int, void (*)(Ureg*, void*), void*, int, char*);
 static void (*disablefn)(int, void (*)(Ureg*, void*), void*, int, char*);
 
+/* PCI interrupts go to the PCI host driver, if one found a bus */
+static void (*pcienablefn)(int, void (*)(Ureg*, void*), void*);
+static void (*pcidisablefn)(int, void (*)(Ureg*, void*), void*);
+
 /*
  * last resort when neither a PLIC nor an APLIC was identified: boot anyway with
  * external interrupts dead, complaining per device, so the console (with
@@ -76,4 +80,29 @@ void
 intrdisable(int irq, void (*f)(Ureg*, void*), void *a, int tbdf, char *name)
 {
 	disablefn(irq, f, a, tbdf, name);
+}
+
+void
+pciintrhost(void (*enable)(int, void (*)(Ureg*, void*), void*),
+	void (*disable)(int, void (*)(Ureg*, void*), void*))
+{
+	pcienablefn = enable;
+	pcidisablefn = disable;
+}
+
+void
+pciintrenable(int tbdf, void (*f)(Ureg*, void*), void *a)
+{
+	if(pcienablefn == nil){
+		print("pciintrenable: no PCI host, tbdf %#ux\n", tbdf);
+		return;
+	}
+	pcienablefn(tbdf, f, a);
+}
+
+void
+pciintrdisable(int tbdf, void (*f)(Ureg*, void*), void *a)
+{
+	if(pcidisablefn != nil)
+		pcidisablefn(tbdf, f, a);
 }

@@ -147,6 +147,9 @@ extern void intrsoff(void);
 extern void intrenable(int, void (*)(Ureg*, void*), void*, int, char*);
 extern void intrdisable(int, void (*)(Ureg*, void*), void*, int, char*);
 extern int irq(Ureg*);
+extern void pciintrhost(void (*)(int, void (*)(Ureg*, void*), void*), void (*)(int, void (*)(Ureg*, void*), void*));
+extern void pciintrenable(int tbdf, void (*f)(Ureg*, void*), void *a);
+extern void pciintrdisable(int tbdf, void (*f)(Ureg*, void*), void *a);
 extern void fiq(Ureg*);
 extern void plicinit(void);
 extern int plicirq(Ureg*);
@@ -222,8 +225,6 @@ extern void poweroff(void);
 extern int pcicfgrw8(int tbdf, int rno, int data, int read);
 extern int pcicfgrw16(int tbdf, int rno, int data, int read);
 extern int pcicfgrw32(int tbdf, int rno, int data, int read);
-extern void pciintrenable(int tbdf, void (*f)(Ureg*, void*), void *a);
-extern void pciintrdisable(int tbdf, void (*f)(Ureg*, void*), void *a);
 
 /* bootargs */
 extern void bootargsinit(void);

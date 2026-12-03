@@ -102,8 +102,8 @@ pciintrinit(void)
 	intrenable(IRQpci4, pciinterrupt, nil, BUSUNKNOWN, "pci");
 }
 
-void
-pciintrenable(int tbdf, void (*f)(Ureg*, void*), void *a)
+static void
+qemuintrenable(int tbdf, void (*f)(Ureg*, void*), void *a)
 {
 	Pcidev *p;
 	int i;
@@ -125,8 +125,8 @@ pciintrenable(int tbdf, void (*f)(Ureg*, void*), void *a)
 	}
 }
 
-void
-pciintrdisable(int tbdf, void (*f)(Ureg*, void*), void *a)
+static void
+qemuintrdisable(int tbdf, void (*f)(Ureg*, void*), void *a)
 {
 	Pcidev *p;
 	int i;
@@ -163,6 +163,7 @@ pcicfginit(void)
 		return;
 
 	pciintrinit();
+	pciintrhost(qemuintrenable, qemuintrdisable);
 
 	/* size the BARs before assigning any: they must fit the window */
 	ioa = 0;
