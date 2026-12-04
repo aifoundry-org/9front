@@ -1,13 +1,17 @@
 CONF=rva20
-CONFLIST=rva20 rva20cpuwait
+CONFLIST=rva20 rva20cpuwait bvf bvfcpuwait
 
 # The kernel in ../rva23 for RVA20 harts (RV64GC), which lack the
 # Sstc, Zicbom and Svpbmt extensions RVA23 mandates: with this
 # directory's timer (timecmp.c, through SBI), cache (cbo.c, fences
 # only), DMA memory (uncache.c, none) and page table bits (mem.h).
-# A board directory for such harts builds on this one as this one
-# builds on ../rva23.  loadaddr is the link address; the kernel runs
-# in place wherever it is loaded (see ../rva23/mkfile).
+# SoC modules for such harts live here as rva23's live there (see
+# mkmodules).  Configurations:
+#	rva20	QEMU virt with Sstc, Zicbom and Svpbmt off
+#	bvf	BeagleV-Fire (Microchip PolarFire SoC, mpfs/)
+# loadaddr is the link address; the kernel runs in place wherever it
+# is loaded (see ../rva23/mkfile): 0x80200000 for QEMU's OpenSBI and
+# for the HSS and u-boot's booti on the PolarFire.
 loadaddr=0x80200000
 
 objtype=riscv64
@@ -104,6 +108,9 @@ LIB=\
 rva20cpuwait: rva20
 	cp $prereq $target
 
+bvfcpuwait: bvf
+	cp $prereq $target
+
 $p$CONF $p$CONF.elf $p$CONF.elf.sym:D:	$OBJ $CONF.$O $LIB
 	$LD -s -l -o $p$CONF -H6 -R0x1000 -T$loadaddr $prereq
 	# ELF for kexec
@@ -140,6 +147,7 @@ sbiecall.$O:	../rva23/sbiecall.s
 init9.$O:	../rva23/init9.s
 	$AS $AFLAGS -I. -I../rva23 -. ../rva23/init9.s
 
+<mkmodules
 <../rva23/mkmodules
 <../boot/bootmkfile
 <../port/portmkfile
