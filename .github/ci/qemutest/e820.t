@@ -20,11 +20,11 @@ Y
 script() {
 	cat <<'X'
 want "meminit: uzero 0x100000000"
-want "meminit: bank 0x80800000-0x98000000"
+want "meminit: bank 0x80a00000-0x98000000"
 want "meminit: bank 0x99000000-0xa0000000"
 want "meminit: bank 0xa1000000-0xb0000000"
 want "meminit: bank 0xc0000000-0xd0000000"
 rc
-has {awk '$2 == "memory" { if($1 > 1031000000 && $1 <= 1031798784) print "memory ok"; else print "memory " $1 }' /dev/swap} "memory ok"
+has {awk '$2 == "memory" { if($1 > 1028900000 && $1 <= 1029701632) print "memory ok"; else print "memory " $1 }' /dev/swap} "memory ok"
 X
 }

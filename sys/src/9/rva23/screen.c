@@ -3,7 +3,8 @@
  *
  * A board's display driver programs the hardware and hands the
  * framebuffer and mode to screenfb(); screen.c owns the console, the
- * cached memimage and the copy into the non-cacheable framebuffer.
+ * cached memimage and the copy into the framebuffer, written back
+ * for the display.
  * The display hardware and its modes belong to the board driver
  * (k1/screenbpif3.c on the K1).
  */
@@ -27,7 +28,7 @@ enum {
 Memimage *gscreen;
 Screenops *screenops;
 
-static uchar *fbraw;		/* framebuffer, mapped non-cacheable */
+static uchar *fbraw;		/* framebuffer, cached */
 static int fbstride;		/* its bytes per line */
 static uvlong fbpa;		/* and its physical address */
 static int fbw, fbh;		/* the mode the board programmed */
@@ -433,6 +434,7 @@ flushmemscreen(Rectangle r)
 			dp = (ulong*)(fbraw + r.min.y*fbstride);
 			for(x = r.min.x; x < r.max.x; x++, sp += incs)
 				dp[x] = *sp;
+			cachedwbse(dp + r.min.x, Dx(r)*sizeof(ulong));
 			if(++r.min.y >= r.max.y)
 				break;
 			sp = (ulong*)byteaddr(gscreen, tiltpt(tilt, size, r.min));
@@ -440,7 +442,7 @@ flushmemscreen(Rectangle r)
 		return;
 	}
 
-	/* fbraw is non-cacheable, so the copy is immediately visible to the display */
+	/* the display does not snoop the caches: write each line back */
 	spitch = gscreen->width*sizeof(ulong);
 	n = bytesperline(r, gscreen->depth);
 	s = byteaddr(gscreen, r.min);
@@ -448,6 +450,7 @@ flushmemscreen(Rectangle r)
 	    + (r.min.x - gscreen->r.min.x)*gscreen->depth/8;
 	while(r.min.y++ < r.max.y){
 		memmove(d, s, n);
+		cachedwbse(d, n);
 		d += fbstride;
 		s += spitch;
 	}

@@ -272,12 +272,13 @@ screenbpif3(void)
 	memimageinit();
 
 	/*
-	 * The display DMAs from here and the SoC is not coherent.  Map all
-	 * the room there is, so a later mode can be bigger than this one.
+	 * Cached like the rest of RAM: flushmemscreen writes it back for
+	 * the display.  Map all the room there is, so a later mode can be
+	 * bigger than this one.
 	 */
-	fb = mmuuncache((void*)(uintptr)fbaddr, PGROUND(fbavail));
+	fb = vmap(fbaddr, fbavail);
 	if(fb == nil){
-		print("screeninit: can't map %#llux non-cacheable\n", fbaddr);
+		print("screeninit: can't map %#llux\n", fbaddr);
 		return;
 	}
 

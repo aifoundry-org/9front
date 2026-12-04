@@ -1,6 +1,9 @@
 /*
- * Uncached DMA memory: ucalloc()'s pages made non-cacheable in place
- * with Svpbmt.  A kernel directory for harts without Svpbmt supplies
+ * Uncached memory for DMA descriptors on SoCs whose devices do not
+ * snoop the caches: Ucsize of RAM kept from the allocator (meminit)
+ * and mapped non-cacheable with Svpbmt before the other harts start
+ * (kmapram).  The mapping never changes and ucalloc never takes
+ * memory back.  A kernel directory for harts without Svpbmt supplies
  * its own uncache.c.
  */
 #include "u.h"
@@ -9,78 +12,82 @@
 #include "dat.h"
 #include "fns.h"
 
+enum {
+	Ucsize	= 2*MiB,	/* one 2MiB leaf */
+};
+
 extern u64int *sv39;
 
-/*
- * Flush a kernel VA range from every hart's TLB.  kmapram() maps DRAM through
- * shared L2 tables, so a page-table edit is already visible to all harts; only
- * stale TLB entries need clearing.  Online harts are 0..nonline-1 with
- * machno == hartid (see archrv.c).
- */
-static void
-uncacheshootdown(uintptr va, usize size)
-{
-	uvlong mask;
+static uvlong ucbase = -1;
+static uintptr ucnext, uctop;
+static Lock uclock;
 
-	flushalltlb();				/* this hart */
-	if(nosbi || sys->nonline <= 1)
-		return;
-	mask = ((1ULL << sys->nonline) - 1) & ~(1ULL << m->machno);
-	if(mask)
-		sbiremotesfencevma(&mask, va, size);
+/* from meminit, before the RAM goes to conf.mem */
+void
+ucreserve(void)
+{
+	ucbase = memmapalloc(-1, Ucsize, Ucsize, MemRAM);
 }
 
 /*
- * Make an identity-mapped kernel range non-cacheable (Svpbmt NC) so it can
- * hold DMA buffers on this non-coherent SoC.  v must be page aligned and lie
- * in DRAM, which kmapram() mapped with 2MiB leaves under a shared L2 table.
- * We split the covering 2MiB leaves down to 4KiB and set PTEUNCACHED on the
- * pages of [v, v+size); the shared tables mean all harts see the new PTEs, so
- * only a TLB shootdown is needed.  Helper for ucalloc(); returns v, or nil if
- * v isn't in such a range.
+ * From kmapram, paging still off: flush the uncached RAM's lines
+ * from the caches, then map its GiB slot with 2MiB leaves, the one
+ * covering it non-cacheable.
+ */
+void
+kmapuc(void)
+{
+	u64int *l2;
+	uvlong gib, pa;
+	int i;
+
+	if(ucbase == -1)
+		return;
+	coherence();
+	for(pa = ucbase; pa < ucbase+Ucsize; pa += Cachelinesz)
+		cboflush((void*)pa);
+	coherence();
+
+	gib = ucbase & ~(PGLSZ(2)-1);
+	l2 = bootptpage();
+	for(i = 0; i < 512; i++){
+		pa = gib + i*PGLSZ(1);
+		l2[i] = PA2PTE(pa) | 0xcf;
+		if(pa >= ucbase && pa < ucbase+Ucsize)
+			l2[i] |= PTEUNCACHED;
+	}
+	sv39[PTLX(gib, 2)] = PA2PTE((uintptr)l2) | PTEVALID;
+	ucnext = ucbase;
+	uctop = ucbase+Ucsize;
+	print("meminit: uncached %#p-%#p\n", ucnext, uctop);
+}
+
+/*
+ * size bytes of zeroed uncached memory aligned to align, not
+ * crossing a multiple of span unless it is 0; nil when there are
+ * no more.
  */
 void*
-mmuuncache(void *v, usize size)
+ucallocalign(usize size, int align, usize span)
 {
-	uintptr va, e, pa;
-	u64int *l2, *l3, l2e;
-	int j, l1x, l2x;
+	uintptr p;
 
-	va = (uintptr)v;
-	e = va + size;
-	if((va & (BY2PG-1)) != 0 || size == 0)
+	lock(&uclock);
+	p = ROUND(ucnext, align);
+	if(span != 0 && p/span != (p+size-1)/span)
+		p = ROUND(p, span);
+	if(p+size > uctop){
+		unlock(&uclock);
 		return nil;
-	for(; va < e; va += BY2PG){
-		l1x = PTLX(va, 2);
-		if((sv39[l1x] & PTEVALID) == 0 ||
-		   (sv39[l1x] & (PTEREAD|PTEWRITE|PTEEXEC)) != 0)
-			return nil;		/* not a shared L2, i.e. not DRAM */
-		l2 = (u64int*)PTE2PA(sv39[l1x]);
-		l2x = PTLX(va, 1);
-		l2e = l2[l2x];
-		if((l2e & (PTEREAD|PTEWRITE|PTEEXEC)) != 0){
-			/* 2MiB leaf: split into a shared L3 table of 4KiB leaves */
-			pa = PTE2PA(l2e);
-			l3 = mallocalign(BY2PG, BY2PG, 0, 0);
-			if(l3 == nil)
-				return nil;
-			for(j = 0; j < 512; j++)
-				l3[j] = PA2PTE(pa + j*BY2PG) | (l2e & 0x3FF);
-			coherence();
-			l2[l2x] = PA2PTE((uintptr)l3) | PTEVALID;
-		} else
-			l3 = (u64int*)PTE2PA(l2e);
-		l3[PTLX(va, 0)] = (l3[PTLX(va, 0)] & ~PTEPBMT) | PTEUNCACHED;
 	}
-	coherence();
-	/*
-	 * The range was cacheable until now, so this hart (the only one to
-	 * have touched freshly allocated memory) may hold dirty lines that
-	 * would later evict and clobber DMA data.  Write them back and drop
-	 * them before the mapping goes live as non-cacheable.
-	 */
-	for(va = (uintptr)v & ~(Cachelinesz-1); va < e; va += Cachelinesz)
-		cboflush((void*)va);
-	uncacheshootdown((uintptr)v, size);
-	return v;
+	ucnext = p+size;
+	unlock(&uclock);
+	memset((void*)p, 0, size);
+	return (void*)p;
+}
+
+void*
+ucalloc(usize size)
+{
+	return ucallocalign(size, 32, 0);
 }

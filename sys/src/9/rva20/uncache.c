@@ -1,6 +1,6 @@
 /*
- * In place of ../rva23/uncache.c, as RVA20 harts lack Svpbmt: no page
- * can be made non-cacheable, so ucalloc() gets no DMA memory.
+ * In place of ../rva23/uncache.c, as RVA20 harts lack Svpbmt: no
+ * page can be made non-cacheable, so ucalloc() gets no DMA memory.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -8,8 +8,24 @@
 #include "dat.h"
 #include "fns.h"
 
+void
+ucreserve(void)
+{
+}
+
+void
+kmapuc(void)
+{
+}
+
 void*
-mmuuncache(void*, usize)
+ucallocalign(usize, int, usize)
+{
+	return nil;
+}
+
+void*
+ucalloc(usize)
 {
 	return nil;
 }

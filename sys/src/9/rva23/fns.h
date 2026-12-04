@@ -78,15 +78,15 @@ extern KMap *kmap(Page*);
 extern void kunmap(KMap*);
 extern uintptr mmukmap(uintptr, uintptr, usize);
 extern void kmapram(void);
+extern void kmapuc(void);
 extern void* vmap(uvlong, vlong);
 extern void vunmap(void*, vlong);
 extern void mmu1init(void);
-extern void* mmuuncache(void*, usize);
 extern void putasid(Proc*);
 
+extern void ucreserve(void);
 extern void* ucalloc(usize);
 extern void* ucallocalign(usize size, int align, usize span);
-extern void ucfree(void*);
 
 /* mem */
 extern void mmuidmap(uintptr*);
@@ -300,7 +300,6 @@ vlong	sbihartstatus(uvlong hartid);
 vlong	sbihartstop(void);
 vlong	sbihartsuspend(void);
 vlong	sbiprobeext(uvlong);
-vlong	sbiremotesfencevma(uvlong *hartmask, uvlong start, uvlong size);
 void	sbireset(ulong type, ulong reason);
 vlong	sbisendipi(uvlong map[]);
 void	sbisettimer(uvlong);
