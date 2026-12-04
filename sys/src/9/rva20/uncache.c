@@ -35,3 +35,8 @@ ucrange(uvlong*, uvlong*)
 {
 	return -1;
 }
+
+void
+ucfree(void*)
+{
+}
