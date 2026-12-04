@@ -37,7 +37,7 @@ Y
 script() {
 	cat <<'X'
 want "meminit: uzero 0x100000000"
-want "meminit: bank 0x80800000"
+want "meminit: bank 0x80a00000"
 want "-0xe0000000"
 want "meminit: bank 0xf0000000-"
 rc

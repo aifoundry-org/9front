@@ -41,7 +41,7 @@ Y
 }
 script() {
 	cat <<'X'
-want "meminit: bank 0x80800000-0xa0000000"
+want "meminit: bank 0x80a00000-0xa0000000"
 want "meminit: bank 0xa1000000"
 want "-0xd0000000"
 want "meminit: bank 0xe0000000-"

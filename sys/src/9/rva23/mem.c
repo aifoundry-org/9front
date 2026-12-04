@@ -169,6 +169,7 @@ meminit(void)
 	/* plan9.ini, Mach pages, kernel and the boot page tables after end */
 	k = ROUND(PGROUND((uintptr)end - KTZERO) + (uintptr)(VDRAM+0x2fffff), 0x200000);
 	memmapadd(VDRAM, k - VDRAM, MemReserved);
+	ucreserve();
 
 	cm = conf.mem;
 	for(base = memmapnext(-1, MemRAM); base != -1; base = memmapnext(base, MemRAM)){
