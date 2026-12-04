@@ -73,6 +73,8 @@ static Dtbnode dtbnodes[MAXDTBNODES];
 static int ndtbnodes;
 static Dtbnode dtbcur;			/* node being parsed */
 
+static uchar *chosen, *echosen;		/* /chosen's properties in the blob */
+
 /*
  * each node's interrupts and the interrupt-parent it has or
  * inherits, decoded once the APLIC is known
@@ -778,6 +780,12 @@ devtreeprop(char *path, char *key, void *val, int len)
 	   && strcmp(key, "timebase-frequency") == 0 && len >= 4)
 		timebase = beget4(p);
 	if(strncmp(path, "/chosen", 7) == 0){
+		if(path[7] == 0){
+			/* for dtbchosen: first property's header to last's end */
+			if(chosen == nil)
+				chosen = p - 12;	/* its DtProp */
+			echosen = p + ((len + 3) & ~3);
+		}
 		if(strcmp(key, "bootargs") == 0){
 			if(preloadedini)	/* don't clobber a plan9.ini */
 				return;
@@ -1049,6 +1057,36 @@ dtbnop(uchar *p, uchar *e)
 	while(p+4 <= e && beget4(p) == DtNop)
 		p += 4;
 	return p;
+}
+
+/*
+ * The value of /chosen's property key and its length in *lenp, or
+ * nil: for bindings a driver reads itself.  devtreenode checked the
+ * properties before devtreeprop noted them.  The value is the live
+ * blob's, which stays mapped for #P/dtb, so a driver can wipe a
+ * secret it has taken, such as rng-seed.
+ */
+uchar*
+dtbchosen(char *key, int *lenp)
+{
+	uchar *b, *p, *e;
+	char *stab;
+	int n;
+
+	if(dtbblob(&b) < 0)
+		return nil;
+	stab = (char*)b + beget4(b+12);	/* off_dt_strings */
+	e = echosen;
+	for(p = dtbnop(chosen, e); p < e && beget4(p) == DtProp; p = dtbnop(p, e)){
+		n = beget4(p+4);
+		if(strcmp(stab + beget4(p+8), key) == 0){
+			if(lenp != nil)
+				*lenp = n;
+			return p+12;
+		}
+		p += 12 + ((n + 3) & ~3);
+	}
+	return nil;
 }
 
 static uchar*
