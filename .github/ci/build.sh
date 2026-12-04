@@ -18,8 +18,9 @@ mkdir -p cfg/9
 echo "/usr/glenda/bin/rc/buildarch $1 && echo BATCH-PASS || echo BATCH-FAIL" >cfg/9/cpustart
 
 # The launcher's default of one CPU matters: build runs a mk job per CPU
-# and concurrent jobs stall the 9P root.
-SERVICE=cpu expect <<EOF
+# and concurrent jobs stall the 9P root.  Linking git-scm's git takes
+# some 360M, more than the launcher's default 512M leaves free.
+MEM=2G SERVICE=cpu expect <<EOF
 spawn .github/ci/qemu -amd64
 expect -timeout -1 BATCH-PASS {exit 0} BATCH-FAIL {exit 1} eof {exit 1}
 EOF

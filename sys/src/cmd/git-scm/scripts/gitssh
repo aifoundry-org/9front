@@ -1,0 +1,47 @@
+#!/bin/rc
+# gitssh [-o SendEnv=GIT_PROTOCOL] [-4] [-6] [-p port] [user@]host command
+# run git's ssh command line with ssh(1)
+rfork e
+path=/bin
+port=()
+proto=()
+while(~ $1 -*){
+	switch($1){
+	case -G
+		# git asking whether we take OpenSSH options
+		exit ''
+	case -p
+		port=$2
+		shift
+	case -o
+		if(~ $2 SendEnv'='GIT_PROTOCOL && ! ~ $#GIT_PROTOCOL 0)
+			proto=$GIT_PROTOCOL
+		shift
+	case -4 -6
+		;
+	case *
+		echo gitssh: unknown option $1 >[1=2]
+		exit usage
+	}
+	shift
+}
+if(~ $#* 0 1){
+	echo usage: gitssh '[-p port] [user@]host command' >[1=2]
+	exit usage
+}
+host=$1
+shift
+if(! ~ $#port 0){
+	user=()
+	if(~ $host *@*){
+		user=`{echo $host | sed 's/@[^@]*$/@/'}
+		host=`{echo $host | sed 's/^.*@//'}
+	}
+	host=$user^tcp!$host!$port
+}
+# ssh(1) quotes each argument; git's command is already quoted
+cmd=$"*
+# no environment over ssh(1): pass the protocol in the command
+if(! ~ $#proto 0 && ! ~ $proto *[~a-zA-Z0-9.:'='_-]*)
+	cmd='GIT_PROTOCOL='$proto' '$cmd
+exec ssh $host $cmd
