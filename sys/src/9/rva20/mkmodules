@@ -1,0 +1,7 @@
+# SoC support modules for RVA20 harts, as in ../rva23/mkmodules: each
+# lives in ../rva20/<module>, compiles against the including kernel's
+# headers (-I.), and is linked in by its conf entries.  Object names
+# are shared with rva23's modules; mk refuses duplicates.
+
+%.$O:	../rva20/mpfs/%.c
+	$CC $CFLAGS -I. ../rva20/mpfs/$stem.c
