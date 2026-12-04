@@ -6,3 +6,5 @@
  */
 #define NCDMABASE	0xc4000000ULL
 #define NCDMASIZE	(64*MiB)
+
+void*	ncalloc(usize, usize);
