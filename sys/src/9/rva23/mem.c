@@ -150,7 +150,7 @@ void
 meminit(void)
 {
 	Confmem *cm;
-	uvlong base, size, top, k;
+	uvlong a, base, size, top, k;
 	char *p;
 	extern u64int *sv57, *sv48, *sv39, *pGiB;
 
@@ -169,6 +169,7 @@ meminit(void)
 	/* plan9.ini, Mach pages, kernel and the boot page tables after end */
 	k = ROUND(PGROUND((uintptr)end - KTZERO) + (uintptr)(VDRAM+0x2fffff), 0x200000);
 	memmapadd(VDRAM, k - VDRAM, MemReserved);
+	ucreserve();
 
 	cm = conf.mem;
 	for(base = memmapnext(-1, MemRAM); base != -1; base = memmapnext(base, MemRAM)){
@@ -179,9 +180,10 @@ meminit(void)
 			print("meminit: out of entries, losing %#llux-%#llux\n", base, base+size);
 			continue;
 		}
-		base = memmapalloc(base, size, BY2PG, MemRAM);
-		if(base == -1)
+		a = memmapalloc(base, size, BY2PG, MemRAM);
+		if(a == -1)
 			continue;
+		base = a;
 		cm->base = base;
 		cm->limit = base + size;
 		cm->npage = size/BY2PG;
