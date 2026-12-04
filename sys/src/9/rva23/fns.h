@@ -239,6 +239,7 @@ extern int dtbsocmatch(char*);
 extern int dtbmodelmatch(char*);
 extern int dtbframebuffer(uvlong*, uvlong*);
 extern long dtbblob(uchar**);
+extern uchar *dtbchosen(char*, int*);
 extern Dtbnode *dtbfind(char*, uvlong);
 extern Dtbnode *dtbfindbase(uvlong, char*);
 extern uvlong dtbdmalimit(void);
