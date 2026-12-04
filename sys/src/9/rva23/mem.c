@@ -150,7 +150,7 @@ void
 meminit(void)
 {
 	Confmem *cm;
-	uvlong base, size, top, k;
+	uvlong a, base, size, top, k;
 	char *p;
 	extern u64int *sv57, *sv48, *sv39, *pGiB;
 
@@ -179,9 +179,10 @@ meminit(void)
 			print("meminit: out of entries, losing %#llux-%#llux\n", base, base+size);
 			continue;
 		}
-		base = memmapalloc(base, size, BY2PG, MemRAM);
-		if(base == -1)
+		a = memmapalloc(base, size, BY2PG, MemRAM);
+		if(a == -1)
 			continue;
+		base = a;
 		cm->base = base;
 		cm->limit = base + size;
 		cm->npage = size/BY2PG;
