@@ -6,4 +6,4 @@
 %.$O:	../rva20/mpfs/%.c
 	$CC $CFLAGS -I. ../rva20/mpfs/$stem.c
 
-ethermpfs.$O:	../rva20/mpfs/mpfs.h
+socmpfs.$O ethermpfs.$O sdmpfs.$O:	../rva20/mpfs/mpfs.h
