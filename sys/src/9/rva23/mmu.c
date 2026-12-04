@@ -13,8 +13,13 @@ enum {
 uintptr
 paddr(void *va)
 {
-	if((uintptr)va < UZERO)
-		return (uintptr)va;
+	uintptr a;
+
+	a = (uintptr)va;
+	if(a < UZERO)
+		return a;
+	if(a >= UCZERO && a - UCZERO < UZERO)
+		return a - UCZERO;	/* uncached alias */
 	panic("paddr: va=%#p pc=%#p", va, getcallerpc(&va));
 }
 

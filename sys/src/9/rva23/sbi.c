@@ -127,20 +127,6 @@ sbisendipi(uvlong *hart)
 }
 
 /*
- * legacy remote_sfence_vma: flush [start, start+size) from the TLBs of the
- * harts selected in the bit-vector at *hartmask (bit k == hart k).
- */
-vlong
-sbiremotesfencevma(uvlong *hartmask, uvlong start, uvlong size)
-{
-	uvlong xargs[2];
-
-	xargs[0] = start;		/* a1 */
-	xargs[1] = size;		/* a2 */
-	return sbicall(6, 0, (uintptr)hartmask, nil, xargs);
-}
-
-/*
  * set_timer: the TIME extension, or the legacy call if the SBI
  * lacks it.  RV64 passes the absolute deadline in a0.
  */

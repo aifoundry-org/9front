@@ -58,13 +58,21 @@
 #define VDRAM		(KTZERO-0x200000)
 #define	KTZERO		((uintptr)_start)	/* kernel text start */
 
-#define	KZERO		(0x0000000000000000ULL)	/* 0x00000000 - kernel address space */
-#define iskern(v) (((uintptr)v)<=uzero)
+#define KZERO		(0x0000000000000000ULL)	/* 0x00000000 - kernel address space */
+#define iskalias(a) (((uintptr)(a) >= UCZERO) && ((uintptr)(a) - UCZERO < uzero))
+#define iskern(v) (((uintptr)v)<=uzero || iskalias(v))
 /*
  * the kernel is identity-mapped low memory with user space above it,
  * so the usual "above KZERO" test for kernel addresses is inverted.
+ * The uncached alias (uncache.c) is kernel memory too.
  */
-#define iskaddr(a) (((uintptr)(a)) < uzero)
+#define iskaddr(a) iskern(a)
+
+/*
+ * RAM's non-cacheable alias, in the upper half of the address space,
+ * for uncached DMA memory (see uncache.c).
+ */
+#define	UCZERO		(-(1ULL<<(EVASHIFT-1)))
 
 /* shared kernel page table for TTBR1 */
 #define L1		(L1TOP-L1SIZE)
