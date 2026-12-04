@@ -79,6 +79,8 @@ extern void kunmap(KMap*);
 extern uintptr mmukmap(uintptr, uintptr, usize);
 extern void kmapram(void);
 extern void kmapuc(void);
+extern int ucprobe(uvlong, uvlong*, u64int*);
+extern long kmapread(Chan*, void*, long, vlong);
 extern void* vmap(uvlong, vlong);
 extern void vunmap(void*, vlong);
 extern void mmu1init(void);

@@ -2290,11 +2290,8 @@ dpuk3fbaddr(int w, int h, int stride)
 	 * xspanalloc() above already aligns to BY2PG, meeting
 	 * mmuuncache()'s alignment requirement. */
 	uv = mmuuncache(v, FbReserve);
-	if(uv == nil){
-		print("dpuk3fb: mmuuncache failed, framebuffer stays cached "
-			"(writes need an explicit cache flush)\n");
-		uv = v;
-	}
+	if(uv == nil)
+		panic("dpuk3fb: no uncached alias for %#p", v);
 
 	fbkaddr = uv;
 	fbaddr = PADDR(v);
