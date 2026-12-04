@@ -88,6 +88,7 @@ extern void putasid(Proc*);
 extern void ucreserve(void);
 extern void* ucalloc(usize);
 extern void* ucallocalign(usize size, int align, usize span);
+extern void ucfree(void*);
 extern int ucrange(uvlong*, uvlong*);
 
 /* mem */
