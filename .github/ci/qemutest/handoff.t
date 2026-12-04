@@ -1,7 +1,19 @@
 # SBI cold-boots hart 2, which hands the boot to hart 0; all harts
 # come up.  OpenSBI 1.7 honours cold-boot-harts, QEMU 8.2's doesn't.
 SMP=4
-QEMUARGS="-bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin"
+# The distro path for OpenSBI's dynamic firmware varies; use the first
+# one present, or QEMU_OPENSBI if the caller knows better.
+bios=${QEMU_OPENSBI:-}
+for f in \
+	/usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin \
+	/usr/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin \
+	/usr/share/opensbi/generic/firmware/fw_dynamic.bin
+do
+	if [ -z "$bios" ] && [ -f "$f" ]; then
+		bios=$f
+	fi
+done
+QEMUARGS="${bios:+-bios $bios}"
 dts() {
 	sed 's/^\t\tcpu@2 {/\t\tcpu2: cpu@2 {/'
 	cat <<'X'
