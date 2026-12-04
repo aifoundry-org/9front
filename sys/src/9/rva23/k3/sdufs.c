@@ -767,8 +767,13 @@ ufsinit(Ctlr *c)
 	if(debug)
 		print("ufs: reached post cold/warm branch, about to alloc UTRL\n");
 
-	/* program UTRL / UTMRL base addresses (must be 1KB aligned) */
-	c->utrl = mallocalign(Maxutr*sizeof(Utrd), 1024, 0, 0);
+	/*
+	 * Program the UTRL base (must be 1KB aligned).  The array is
+	 * uncached: a UTRD is 32 bytes, so two slots share a 64-byte
+	 * cache line, and a neighbor's writeback could otherwise put a
+	 * stale OCS sentinel back after the device had written it.
+	 */
+	c->utrl = ucallocalign(Maxutr*sizeof(Utrd), 1024, 0);
 	if(c->utrl == nil)
 		return -1;
 	if(debug)
@@ -786,15 +791,10 @@ ufsinit(Ctlr *c)
 		if(c->cmddesc[i] == nil){
 			print("ufs: out of memory for command descriptors\n");
 			/*
-			 * MEMORY LEAK FIX: c->utrl and any already-allocated
-			 * c->cmddesc[0..i-1] entries used to leak here --
-			 * free(c) in the caller (ufspnp()) only frees the
-			 * Ctlr struct itself, not what its pointer fields
-			 * point to. Free everything successfully allocated
-			 * so far before returning.
-			*/
-			free(c->utrl);
-			c->utrl = nil;
+			 * Leave c->utrl alone: uncached memory is never
+			 * returned to the carve-out.  Free the command
+			 * descriptors allocated so far.
+			 */
 			freecmddesc(c, i);
 			return -1;
 		}
@@ -834,9 +834,6 @@ ufsinit(Ctlr *c)
 		if(c->scratchbuf[i] != nil)
 			continue;
 		print("ufs: out of memory for scratch buffers\n");
-		/* MEMORY LEAK FIX: see the matching comment above */
-		free(c->utrl);
-		c->utrl = nil;
 		for(i = 0; i < Maxutr; i++){
 			free(c->cmddesc[i]);
 			c->cmddesc[i] = nil;
@@ -946,11 +943,6 @@ ufsinit(Ctlr *c)
 		print("ufs:   PA_ERROR_CODE=%#ux\n", HCR(c, Rpaerrcode));
 		print("ufs:   MPHY_PLL_LOCK=%d MPHY_PU_CTRL=%#ux\n",
 			(MNG(c, Mphyputrl)>>31)&1, MNG(c, Mphyputrl));
-		/* MEMORY LEAK FIX: see the matching comment above the
-		 * cmddesc/scratchbuf allocations -- utrl/cmddesc/scratchbuf
-		 * are all already allocated by this point. */
-		free(c->utrl);
-		c->utrl = nil;
 		for(i = 0; i < Maxutr; i++){
 			free(c->cmddesc[i]);
 			c->cmddesc[i] = nil;
@@ -1158,24 +1150,9 @@ ufsslotfree(Ctlr *c, int slot)
  * says the transfer is done), read back the real completion code.
  * Ocsinvalid (0xf) is the sw-preloaded sentinel -- not a value hw is
  * ever defined to leave behind. Seeing it here means the DMA write of
- * dw2 into this slot's Utrd hasn't become visible to the CPU yet:
- * either a residual race on this array's shared 64-byte cache lines
- * (two Utrd entries per line, see the locking in ufssubmit/ufsrio),
- * or fabric/completion-ordering latency between the doorbell-clear
- * signal and the posted DMA write actually landing in RAM -- both
- * are timing gaps, not permanent failures. Re-invalidate and reread
- * a bounded number of times before treating a persistent 0xf as a
- * genuine fault; a real hw error code (0x1-0x7) or success (0x0) is
- * returned immediately on the first read.
- *
- * The invalidate is safe -- it can never discard another slot's dirty
- * UTRD fields -- because every writer fills its UTRD and writebacks
- * that line with the same lock held (see ufssubmit()/ufsrio()), so the
- * line is clean whenever it is not being filled. The one remaining
- * window is the reverse: a neighbor slot's writeback landing between
- * the device's own dw2 write and the doorbell clear could put this
- * slot's stale sentinel back in RAM, which shows up here as a stuck
- * 0xf and is handled by the caller's resubmit, not silently.
+ * dw2 into this slot's Utrd has not become visible to the CPU yet, or
+ * the completion was genuinely lost; either way the caller's resubmit
+ * loop recovers.
  */
 static u32int
 ufsreapocs(Ctlr *c, Utrd *ut)
@@ -1187,7 +1164,6 @@ ufsreapocs(Ctlr *c, Utrd *ut)
 	/* Phase 1: fast poll, catches short visibility/ordering gaps. */
 	for(i = 0; i < 50; i++){
 		ilock(c);
-		cachedinvse(ut, sizeof *ut);
 		dw2 = ut->dw2;
 		c->ocsreaps++;
 		iunlock(c);
@@ -1218,7 +1194,6 @@ ufsreapocs(Ctlr *c, Utrd *ut)
 	 */
 	for(i = 0; i < 100; i++){
 		ilock(c);
-		cachedinvse(ut, sizeof *ut);
 		dw2 = ut->dw2;
 		iunlock(c);
 		if((dw2 & Ocsmask) != Ocsinvalid){
@@ -1269,14 +1244,6 @@ ufssubmit(Ctlr *c, int slot, uchar *respcopy, u32int *ocsp)
 	uchar *cd = c->cmddesc[slot];
 	Utrd *ut = &c->utrl[slot];
 
-	/*
-	 * Two adjacent slots share one 64-byte cache line (the UTRD is 32
-	 * bytes), so the field writes and their writeback must be atomic
-	 * with respect to ufsreapocs()'s invalidate and the neighbor's own
-	 * fill -- otherwise a concurrent invalidate can discard a freshly
-	 * built UTRD and the device executes a garbage descriptor. See the
-	 * matching comment in ufsrio().
-	 */
 	ilock(c);
 	memset(ut, 0, sizeof *ut);
 	ut->dw0 = UtrdCTufs | UtrdIntr | UtrdDDnone;
@@ -1286,7 +1253,6 @@ ufssubmit(Ctlr *c, int slot, uchar *respcopy, u32int *ocsp)
 	ut->ru = (RespUpiuLen/4) | ((RespUpiuOff/4)<<16);
 	ut->prdt = 0;
 	cachedwbse(cd, Cdbsize);
-	cachedwbse(ut, sizeof *ut);
 	iunlock(c);
 	coherence();
 	HCR(c, Rutrldbr) = 1<<slot;
@@ -1326,7 +1292,6 @@ ufssubmit(Ctlr *c, int slot, uchar *respcopy, u32int *ocsp)
 				}
 				ilock(c);
 				ut->dw2 = Ocsinvalid;
-				cachedwbse(ut, sizeof *ut);
 				c->stuck++;
 				iunlock(c);
 				coherence();
@@ -2941,18 +2906,10 @@ ufsrio1(SDreq *r, int nested)
 
 	ut = &c->utrl[slot];
 	/*
-	 * The UTRD is 32 bytes, so two adjacent slots share one 64-byte
-	 * cache line, and cachedwbse()/cachedinvse() work on whole lines.
-	 * Both the field writes and their writeback therefore have to
-	 * happen under the lock that also guards ufsreapocs()'s invalidate
-	 * and the other slot's own fill: if the neighbor invalidated this
-	 * line between our stores and their writeback, our (dirty) UTRD
-	 * could be discarded, and the device would then fetch a stale or
-	 * garbled descriptor -- a wrong PRDT address or length, i.e.
-	 * silent corruption at an unrelated RAM address. Holding the lock
-	 * across the fill makes the line clean whenever it is not being
-	 * written, which is what makes the invalidate in ufsreapocs()
-	 * safe.
+	 * The UTRD array is uncached, so the 32-byte entries do not
+	 * false-share a 64-byte cache line: no neighbor writeback can
+	 * restore this slot's stale OCS sentinel after the device has
+	 * written it.
 	 */
 	ilock(c);
 	memset(ut, 0, sizeof *ut);
@@ -2969,26 +2926,21 @@ ufsrio1(SDreq *r, int nested)
 	 */
 	ut->prdt = r->dlen?
 		(nprd | ((PrdtOff/4)<<16)) : 0;
-	cachedwbse(ut, sizeof *ut);
 	iunlock(c);
 
 	/*
-	 * DMA cache maintenance: the UFSHC DMA-fetches the UTRD array and
+	 * DMA cache maintenance: the UFSHC DMA-fetches the UTRD and the
 	 * command descriptor (Command UPIU/CDB + PRDT) directly from
-	 * physical RAM, never through the CPU. On this Zicbom-based,
-	 * DMA-incoherent RISC-V system, anything the CPU just wrote via
-	 * memset/memmove above can still be sitting in cache and not yet
-	 * visible in RAM -- write back only what the DEVICE needs to
-	 * read: the command descriptor and the UTRD entry. For a WRITE
-	 * request, the caller's data buffer also needs writing back.
+	 * physical RAM, never through the CPU.  The UTRD array is uncached,
+	 * so only the command descriptor and, for a WRITE request, the
+	 * caller's data buffer need writing back here.
 	 */
 	/*
 	 * Two calls, covering only what the CPU wrote before dispatch: the
 	 * Command UPIU and the 0xa5 Response UPIU sentinel share the first
-	 * cache lines, then the PRDT. (The UTRD was written back under the
-	 * lock above.) The sentinel has to reach RAM too, or the device's
-	 * response would overwrite a stale CPU copy rather than the
-	 * pattern ufsrespwait() looks for.
+	 * cache lines, then the PRDT.  The sentinel has to reach RAM too, or
+	 * the device's response would overwrite a stale CPU copy rather
+	 * than the pattern ufsrespwait() looks for.
 	 */
 	cachedwbse(cd, PrdtOff);
 	cachedwbse(cd + PrdtOff, Cdbsize - PrdtOff);
@@ -3084,7 +3036,6 @@ ufsrio1(SDreq *r, int nested)
 				cachedwbse(cd + RespUpiuOff, RespUpiuLen);
 				ilock(c);
 				ut->dw2 = Ocsinvalid;
-				cachedwbse(ut, sizeof *ut);
 				c->stuck++;
 				iunlock(c);
 				coherence();
