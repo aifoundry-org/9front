@@ -44,14 +44,27 @@ dumpstack(void)
 	// TODO
 }
 
+/*
+ * user code may set pc and the general registers; the csrs are the
+ * kernel's: sret loads sstatus from status, and SPP set there would
+ * return to supervisor mode.
+ */
 void
 setregisters(Ureg* ureg, char* pureg, char* uva, int n)
 {
-	ulong v;
+	uintptr status, ie, cause, tval, mode;
 
-	v = ureg->ie;
+	status = ureg->status;
+	ie = ureg->ie;
+	cause = ureg->cause;
+	tval = ureg->tval;
+	mode = ureg->curmode;
 	memmove(pureg, uva, n);
-	ureg->ie = v;
+	ureg->status = status;
+	ureg->ie = ie;
+	ureg->cause = cause;
+	ureg->tval = tval;
+	ureg->curmode = mode;
 }
 
 uintptr
