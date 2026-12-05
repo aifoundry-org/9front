@@ -91,3 +91,13 @@ ucalloc(usize size)
 {
 	return ucallocalign(size, 32, 0);
 }
+
+int
+ucrange(uvlong *base, uvlong *top)
+{
+	if(ucbase == -1)
+		return -1;
+	*base = ucbase;
+	*top = uctop;
+	return 0;
+}

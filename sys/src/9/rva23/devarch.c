@@ -291,6 +291,7 @@ archinit(void)
 	addarchfile("pmctl", 0220, nil, pmctlwrite);
 	addarchfile("archctl", 0444, archctlread, nil);
 	addarchfile("dtb", 0444, dtbread, nil);
+	addarchfile("kmap", 0444, kmapread, nil);
 	sbiinit();
 
 	for(p = knownsoc; *p != nil; p++)

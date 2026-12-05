@@ -29,3 +29,9 @@ ucalloc(usize)
 {
 	return nil;
 }
+
+int
+ucrange(uvlong*, uvlong*)
+{
+	return -1;
+}
