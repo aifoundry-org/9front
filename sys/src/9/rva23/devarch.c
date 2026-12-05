@@ -285,7 +285,7 @@ archinit(void)
 	snprint(impid, sizeof(impid), "0x%016ullx", sbigetmimpid());
 	snprint(cpuid, sizeof(cpuid), "%s %s %s", vendor, arch, impid);
 	/* cputype is a bit un-plan9-like for /dev, it has English words in it */
-	snprint(cputype, sizeof(cputype), "riscv64 %ud\next %s\nidle %s %ssending IPIs over %lld ns\nvendor %s arch %s impid %s\n", m->cpumhz, "wfi", soc.idlewake? "": "not ", "hi",  (uvlong)0, vendor, arch, impid);
+	snprint(cputype, sizeof(cputype), "riscv64 %ud\nidle %s, %ssending IPIs over %lld ns\nvendor %s arch %s impid %s\n", m->cpumhz, "wfi", soc.idlewake? "": "not ", (uvlong)0, vendor, arch, impid);
 	addarchfile("cputype", 0444, cputyperead, nil);
 	addarchfile("cpuid", 0444, cpuidread, nil);
 	addarchfile("pmctl", 0220, nil, pmctlwrite);
