@@ -8,6 +8,10 @@ set -e
 # cannot track, from the amd64 tarball, a time zone, and a network
 # database whose entry for the launcher's NIC makes cpurc configure it.
 tar -xf "$2"
+# The tarball does not always carry the empty directories that
+# sys/lib/rootstub creates; the build guest needs the tree skeleton
+# (e.g. /tmp for buildarch's ramfs, /riscv64/bin to install into).
+. sys/lib/rootstub
 cp -R sys/lib/dist/ndb/. lib/ndb
 echo 'sys=9 dom=front ether=525400123456' >>lib/ndb/local
 cp adm/timezone/US_Pacific adm/timezone/local
