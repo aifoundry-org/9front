@@ -3,6 +3,7 @@
 #include <lock.h>
 
 int	tas(int*);
+unsigned long long	_barrier(unsigned long long);
 
 void
 lock(Lock *lk)
@@ -22,5 +23,5 @@ canlock(Lock *lk)
 void
 unlock(Lock *lk)
 {
-	lk->val = 0;
+	lk->val = _barrier(0);
 }

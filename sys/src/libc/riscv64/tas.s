@@ -16,3 +16,11 @@ TEXT _tas(SB), $-4			/* int _tas(ulong *keyp) */
 	AMOW(Amoswap, AQ|RL, 10, ARG, ARG) /* R10->(R(ARG)), old (R(ARG))->ARG */
 	FENCE_RW
 	RET
+
+/*
+ * full fence; returns its argument.  unlock stores the result, so the
+ * lock is released only after the accesses it protected.
+ */
+TEXT _barrier(SB), $-4			/* uintptr _barrier(uintptr) */
+	FENCE_RW
+	RET
