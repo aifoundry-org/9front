@@ -29,6 +29,7 @@ NO=\
 # seek.s was included by ../9syscall/mkfile
 CFILES=\
 	_seek.c\
+	lock.c\
 	notejmp.c\
 
 HFILES=/sys/include/libc.h
