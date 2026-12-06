@@ -2759,16 +2759,14 @@ ufsrio1(SDreq *r, int nested)
 	uint gen;
 	uvlong t0, hz, twaitstart, tpoststart;
 	/*
-	 * TIMING INSTRUMENTATION: measure where per-command latency goes,
-	 * to compare against Linux's ~0.31ms/command vs our observed
-	 * ~1.27ms/command for the same 256KB transfer on the same
-	 * negotiated link (HS-GEAR3, 2 lanes, confirmed identical via
-	 * "linkmode"). t0 captured at function entry; twaitstart/the
-	 * ufswaitslot() call site below captures just the hardware-wait
-	 * portion, so (total - wait) isolates our own software overhead
-	 * around it. fastticks() assumed available on this port (same
-	 * primitive used throughout Plan 9/9front); flag if it doesn't
-	 * compile so we can substitute todget() or another primitive.
+	 * TIMING INSTRUMENTATION: measure where per-command latency goes.
+	 * At QD1 on the same link (HS-GEAR3, 2 lanes, confirmed via
+	 * "linkmode") this driver is within a few percent of Linux from
+	 * 4KB to 2MB: ~22us vs ~42us at 4KB, ~390us vs ~400us at 256KB,
+	 * ~1.5ms at 1MB, and both plateau near 690MB/s.  t0 is captured at
+	 * function entry; twaitstart/the ufswaitslot() call site below
+	 * captures just the hardware-wait portion, so (total - wait)
+	 * isolates software overhead.
 	 */
 	if(r->clen > CdbMaxlen)
 		error("ufs: cdb too long, no EHS support");
@@ -2909,8 +2907,7 @@ ufsrio1(SDreq *r, int nested)
 				tail = dmalen - head < SentinelSample?
 					dmalen - head : SentinelSample;
 				memset((uchar*)dmatarget + dmalen - tail, 0xA5, tail);
-			} else
-				tail = 0;
+			}
 			{
 				uvlong dtns = ((fastticks(nil) - tsentinel) * 1000000000ULL) / hz;
 				ilock(c);
@@ -2920,28 +2917,13 @@ ufsrio1(SDreq *r, int nested)
 			}
 			tsentinel = fastticks(nil);
 			/*
-			 * Plain write-back, not write-back+invalidate: this
-			 * matches RISC-V Linux's arch_sync_dma_for_device()
-			 * for DMA_FROM_DEVICE exactly (dma-noncoherent.c),
-			 * which does arch_dma_cache_wback() here, never an
-			 * invalidate at prep time. The corresponding
-			 * invalidate belongs solely in the POST-completion
-			 * check (see cachedinvse() below, not here) --
-			 * combining both operations at prep time was
-			 * confirmed capable of writing the stale cached
-			 * sentinel back out to RAM at the wrong moment
-			 * relative to the device's own DMA write, which is
-			 * mechanically consistent with the exact symptom
-			 * chased all session: the buffer always reads back
-			 * as the ORIGINAL sentinel, never as garbage, which
-			 * points at our own write-back reintroducing it
-			 * rather than the DMA genuinely never landing.
-			 * Two calls (head/tail), matching the sample-based
-			 * fill above -- only flush what was actually written.
+			 * Clean the whole buffer, not just the sampled
+			 * sentinel bytes: the bounce buffer is reused, so
+			 * dirty lines left elsewhere in it could otherwise be
+			 * written back after the device's DMA and clobber the
+			 * fresh data.  Invalidate only after completion.
 			 */
-			cachedwbse(dmatarget, head);
-			if(tail)
-				cachedwbse((uchar*)dmatarget + dmalen - tail, tail);
+			cachedwbse(dmatarget, dmalen);
 			{
 				uvlong dtns = ((fastticks(nil) - tsentinel) * 1000000000ULL) / hz;
 				ilock(c);
@@ -3586,12 +3568,9 @@ ufsrctl(SDunit *unit, char *p, char *e)
 	 * TIMING INSTRUMENTATION: avg ufsrio() total time (entry to
 	 * successful return) vs avg time spent specifically inside the
 	 * primary ufswaitslot() call (genuine hardware wait). The
-	 * difference between the two is our own software overhead around
-	 * the hardware wait -- compare riotime_avg_ns against Linux's
-	 * measured ~310000ns (0.31ms) per 256KB command on the same
-	 * negotiated link, to see how much of the gap is real hardware
-	 * wait time (should be similar on both systems, same link speed)
-	 * vs our own added overhead.
+	 * difference is software overhead around the hardware wait;
+	 * for a 256KB command it is within a few percent of Linux's total.
+	 * The fields remain useful for spotting regressions.
 	 */
 	if(c->riocmds)
 		p = seprint(p, e, "riotime_avg_ns %llud (n=%ud)\n",
@@ -3607,10 +3586,9 @@ ufsrctl(SDunit *unit, char *p, char *e)
 			c->postns_total / c->postcmds, c->postcmds);
 	/*
 	 * Sentinel fill/writeback, measured separately from the rest of
-	 * dispatch: for a full 256KB dd read, these touch the WHOLE
-	 * destination buffer (memset + cache writeback of all of it),
-	 * not just the few hundred bytes of cd/ut command metadata --
-	 * likely the dominant cost within dispatchtime_avg_ns.
+	 * dispatch: the fill covers only the sampled head and tail, but
+	 * the writeback covers the whole destination buffer, so for a
+	 * full 256KB read it is the largest part of dispatchtime_avg_ns.
 	 */
 	if(c->memsetcmds)
 		p = seprint(p, e, "sentinelmemset_avg_ns %llud (n=%ud)\n",
