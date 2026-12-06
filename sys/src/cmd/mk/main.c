@@ -12,6 +12,7 @@ int aflag = 0;
 int uflag = 0;
 int nreps = 1;
 char *explain = 0;
+extern int runerrs;
 Word *target1;
 Job *jobs;
 Rule *rules, *patrule, *metarules;
@@ -178,7 +179,7 @@ main(int argc, char **argv)
 	}
 	if(uflag)
 		prusage();
-	exits(0);
+	exits(runerrs? "error": nil);
 }
 
 void
