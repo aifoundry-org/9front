@@ -53,10 +53,19 @@ none:VQ:
 
 all install clean nuke test:VQ:
 	date
+	fail=/tmp/mk.$pid.$target
+	rm -f $fail
 	for (i in $LIBS $SUBSYS $CMDS) @{
 		cd $i
-		mk $target
+		mk $MKFLAGS $target || echo $i >>$fail
 	}
+	if(test -s $fail){
+		echo 'mk: failed in' `{cat $fail}
+		rm -f $fail
+		date
+		exit failed
+	}
+	rm -f $fail
 	date
 
 installall:V:
