@@ -367,7 +367,7 @@ if (0)	print("p %p for setting tbr?\n", p);
 	if(p == nil){
 		// maybe flush the user mode entries? probably
 		if(Spew)print("mmuswitch p is nil what to do?\n");
-		wsatp(((uintptr)m->mmutop>>12)|(8ULL<<60));
+		wsatp(((uintptr)m->mmutop>>12)|SATPMODE);
 		return;
 	}
 
@@ -388,7 +388,7 @@ if (0)	print("allocasid(p) %d\n", allocasid(p));
 if (0)		print("Set mmutop[%llxx] to %llx\n", PTLX(va, PTLEVELS-1), pte );
 		m->mmutop[PTLX(va, PTLEVELS-1)] = pte;
 	}
-	wsatp(((uintptr)m->mmutop>>12)|(8ULL<<60));
+	wsatp(((uintptr)m->mmutop>>12)|SATPMODE);
 }
 
 void

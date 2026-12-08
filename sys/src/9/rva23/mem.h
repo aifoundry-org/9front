@@ -23,6 +23,8 @@
 
 #define PTSHIFT		(PGSHIFT-3)
 #define PTLEVELS	(((EVASHIFT-PGSHIFT)+PTSHIFT-1)/PTSHIFT)
+/* satp's MODE for PTLEVELS: 8 Sv39, 9 Sv48, 10 Sv57 */
+#define SATPMODE	((PTLEVELS+5ULL)<<60)
 /* PPN */
 #define PTLX(v, l)	((((v) & EVAMASK) >> (PGSHIFT + (l)*PTSHIFT)) & ((1 << PTSHIFT)-1))
 #define PGLSZ(l)	(1ULL << (PGSHIFT + (l)*PTSHIFT))

@@ -44,7 +44,7 @@ mmu0init(uintptr *l1)
 #endif
 }
 
-uintptr uzero = 0x1000000000ULL;	/* until meminit */
+uintptr uzero = USTKTOP;	/* until meminit: no user space */
 
 /* pages below the DMA limit, which the kernel's share must stay within */
 ulong
