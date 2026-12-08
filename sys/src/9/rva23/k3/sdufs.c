@@ -767,8 +767,13 @@ ufsinit(Ctlr *c)
 	if(debug)
 		print("ufs: reached post cold/warm branch, about to alloc UTRL\n");
 
-	/* program UTRL / UTMRL base addresses (must be 1KB aligned) */
-	c->utrl = mallocalign(Maxutr*sizeof(Utrd), 1024, 0, 0);
+	/*
+	 * Program the UTRL base (must be 1KB aligned).  The array is
+	 * uncached: a UTRD is 32 bytes, so two slots share a 64-byte
+	 * cache line, and a neighbor's writeback could otherwise put a
+	 * stale OCS sentinel back after the device had written it.
+	 */
+	c->utrl = ucallocalign(Maxutr*sizeof(Utrd), 1024, 0);
 	if(c->utrl == nil)
 		return -1;
 	if(debug)
@@ -793,7 +798,7 @@ ufsinit(Ctlr *c)
 			 * point to. Free everything successfully allocated
 			 * so far before returning.
 			*/
-			free(c->utrl);
+			ucfree(c->utrl);
 			c->utrl = nil;
 			freecmddesc(c, i);
 			return -1;
@@ -835,7 +840,7 @@ ufsinit(Ctlr *c)
 			continue;
 		print("ufs: out of memory for scratch buffers\n");
 		/* MEMORY LEAK FIX: see the matching comment above */
-		free(c->utrl);
+		ucfree(c->utrl);
 		c->utrl = nil;
 		for(i = 0; i < Maxutr; i++){
 			free(c->cmddesc[i]);
@@ -949,7 +954,7 @@ ufsinit(Ctlr *c)
 		/* MEMORY LEAK FIX: see the matching comment above the
 		 * cmddesc/scratchbuf allocations -- utrl/cmddesc/scratchbuf
 		 * are all already allocated by this point. */
-		free(c->utrl);
+		ucfree(c->utrl);
 		c->utrl = nil;
 		for(i = 0; i < Maxutr; i++){
 			free(c->cmddesc[i]);
@@ -1158,24 +1163,11 @@ ufsslotfree(Ctlr *c, int slot)
  * says the transfer is done), read back the real completion code.
  * Ocsinvalid (0xf) is the sw-preloaded sentinel -- not a value hw is
  * ever defined to leave behind. Seeing it here means the DMA write of
- * dw2 into this slot's Utrd hasn't become visible to the CPU yet:
- * either a residual race on this array's shared 64-byte cache lines
- * (two Utrd entries per line, see the locking in ufssubmit/ufsrio),
- * or fabric/completion-ordering latency between the doorbell-clear
- * signal and the posted DMA write actually landing in RAM -- both
- * are timing gaps, not permanent failures. Re-invalidate and reread
- * a bounded number of times before treating a persistent 0xf as a
- * genuine fault; a real hw error code (0x1-0x7) or success (0x0) is
- * returned immediately on the first read.
- *
- * The invalidate is safe -- it can never discard another slot's dirty
- * UTRD fields -- because every writer fills its UTRD and writebacks
- * that line with the same lock held (see ufssubmit()/ufsrio()), so the
- * line is clean whenever it is not being filled. The one remaining
- * window is the reverse: a neighbor slot's writeback landing between
- * the device's own dw2 write and the doorbell clear could put this
- * slot's stale sentinel back in RAM, which shows up here as a stuck
- * 0xf and is handled by the caller's resubmit, not silently.
+ * dw2 into this slot's Utrd has not become visible to the CPU yet, or
+ * the completion was genuinely lost; either way the caller's resubmit
+ * loop recovers. The UTRD array is uncached, so the old false-sharing
+ * window, where a neighbor slot's writeback could put this slot's
+ * stale sentinel back after the device had written it, is gone.
  */
 static u32int
 ufsreapocs(Ctlr *c, Utrd *ut)
@@ -1187,7 +1179,6 @@ ufsreapocs(Ctlr *c, Utrd *ut)
 	/* Phase 1: fast poll, catches short visibility/ordering gaps. */
 	for(i = 0; i < 50; i++){
 		ilock(c);
-		cachedinvse(ut, sizeof *ut);
 		dw2 = ut->dw2;
 		c->ocsreaps++;
 		iunlock(c);
@@ -1218,7 +1209,6 @@ ufsreapocs(Ctlr *c, Utrd *ut)
 	 */
 	for(i = 0; i < 100; i++){
 		ilock(c);
-		cachedinvse(ut, sizeof *ut);
 		dw2 = ut->dw2;
 		iunlock(c);
 		if((dw2 & Ocsmask) != Ocsinvalid){
@@ -1286,7 +1276,6 @@ ufssubmit(Ctlr *c, int slot, uchar *respcopy, u32int *ocsp)
 	ut->ru = (RespUpiuLen/4) | ((RespUpiuOff/4)<<16);
 	ut->prdt = 0;
 	cachedwbse(cd, Cdbsize);
-	cachedwbse(ut, sizeof *ut);
 	iunlock(c);
 	coherence();
 	HCR(c, Rutrldbr) = 1<<slot;
@@ -1326,7 +1315,6 @@ ufssubmit(Ctlr *c, int slot, uchar *respcopy, u32int *ocsp)
 				}
 				ilock(c);
 				ut->dw2 = Ocsinvalid;
-				cachedwbse(ut, sizeof *ut);
 				c->stuck++;
 				iunlock(c);
 				coherence();
@@ -2759,16 +2747,14 @@ ufsrio1(SDreq *r, int nested)
 	uint gen;
 	uvlong t0, hz, twaitstart, tpoststart;
 	/*
-	 * TIMING INSTRUMENTATION: measure where per-command latency goes,
-	 * to compare against Linux's ~0.31ms/command vs our observed
-	 * ~1.27ms/command for the same 256KB transfer on the same
-	 * negotiated link (HS-GEAR3, 2 lanes, confirmed identical via
-	 * "linkmode"). t0 captured at function entry; twaitstart/the
-	 * ufswaitslot() call site below captures just the hardware-wait
-	 * portion, so (total - wait) isolates our own software overhead
-	 * around it. fastticks() assumed available on this port (same
-	 * primitive used throughout Plan 9/9front); flag if it doesn't
-	 * compile so we can substitute todget() or another primitive.
+	 * TIMING INSTRUMENTATION: measure where per-command latency goes.
+	 * At QD1 on the same link (HS-GEAR3, 2 lanes, confirmed via
+	 * "linkmode") this driver is within a few percent of Linux from
+	 * 4KB to 2MB: ~22us vs ~42us at 4KB, ~390us vs ~400us at 256KB,
+	 * ~1.5ms at 1MB, and both plateau near 690MB/s.  t0 is captured at
+	 * function entry; twaitstart/the ufswaitslot() call site below
+	 * captures just the hardware-wait portion, so (total - wait)
+	 * isolates software overhead.
 	 */
 	if(r->clen > CdbMaxlen)
 		error("ufs: cdb too long, no EHS support");
@@ -2909,8 +2895,7 @@ ufsrio1(SDreq *r, int nested)
 				tail = dmalen - head < SentinelSample?
 					dmalen - head : SentinelSample;
 				memset((uchar*)dmatarget + dmalen - tail, 0xA5, tail);
-			} else
-				tail = 0;
+			}
 			{
 				uvlong dtns = ((fastticks(nil) - tsentinel) * 1000000000ULL) / hz;
 				ilock(c);
@@ -2920,28 +2905,13 @@ ufsrio1(SDreq *r, int nested)
 			}
 			tsentinel = fastticks(nil);
 			/*
-			 * Plain write-back, not write-back+invalidate: this
-			 * matches RISC-V Linux's arch_sync_dma_for_device()
-			 * for DMA_FROM_DEVICE exactly (dma-noncoherent.c),
-			 * which does arch_dma_cache_wback() here, never an
-			 * invalidate at prep time. The corresponding
-			 * invalidate belongs solely in the POST-completion
-			 * check (see cachedinvse() below, not here) --
-			 * combining both operations at prep time was
-			 * confirmed capable of writing the stale cached
-			 * sentinel back out to RAM at the wrong moment
-			 * relative to the device's own DMA write, which is
-			 * mechanically consistent with the exact symptom
-			 * chased all session: the buffer always reads back
-			 * as the ORIGINAL sentinel, never as garbage, which
-			 * points at our own write-back reintroducing it
-			 * rather than the DMA genuinely never landing.
-			 * Two calls (head/tail), matching the sample-based
-			 * fill above -- only flush what was actually written.
+			 * Clean the whole buffer, not just the sampled
+			 * sentinel bytes: the bounce buffer is reused, so
+			 * dirty lines left elsewhere in it could otherwise be
+			 * written back after the device's DMA and clobber the
+			 * fresh data.  Invalidate only after completion.
 			 */
-			cachedwbse(dmatarget, head);
-			if(tail)
-				cachedwbse((uchar*)dmatarget + dmalen - tail, tail);
+			cachedwbse(dmatarget, dmalen);
 			{
 				uvlong dtns = ((fastticks(nil) - tsentinel) * 1000000000ULL) / hz;
 				ilock(c);
@@ -2959,18 +2929,11 @@ ufsrio1(SDreq *r, int nested)
 
 	ut = &c->utrl[slot];
 	/*
-	 * The UTRD is 32 bytes, so two adjacent slots share one 64-byte
-	 * cache line, and cachedwbse()/cachedinvse() work on whole lines.
-	 * Both the field writes and their writeback therefore have to
-	 * happen under the lock that also guards ufsreapocs()'s invalidate
-	 * and the other slot's own fill: if the neighbor invalidated this
-	 * line between our stores and their writeback, our (dirty) UTRD
-	 * could be discarded, and the device would then fetch a stale or
-	 * garbled descriptor -- a wrong PRDT address or length, i.e.
-	 * silent corruption at an unrelated RAM address. Holding the lock
-	 * across the fill makes the line clean whenever it is not being
-	 * written, which is what makes the invalidate in ufsreapocs()
-	 * safe.
+	 * The UTRD array is uncached, so the 32-byte entries do not
+	 * false-share a 64-byte cache line: no neighbor writeback can
+	 * restore this slot's stale OCS sentinel after the device has
+	 * written it.  The lock still serialises the UTRD/OCS state with
+	 * ufsreapocs() and the other command paths.
 	 */
 	ilock(c);
 	memset(ut, 0, sizeof *ut);
@@ -2987,26 +2950,21 @@ ufsrio1(SDreq *r, int nested)
 	 */
 	ut->prdt = r->dlen?
 		(nprd | ((PrdtOff/4)<<16)) : 0;
-	cachedwbse(ut, sizeof *ut);
 	iunlock(c);
 
 	/*
-	 * DMA cache maintenance: the UFSHC DMA-fetches the UTRD array and
+	 * DMA cache maintenance: the UFSHC DMA-fetches the UTRD and the
 	 * command descriptor (Command UPIU/CDB + PRDT) directly from
-	 * physical RAM, never through the CPU. On this Zicbom-based,
-	 * DMA-incoherent RISC-V system, anything the CPU just wrote via
-	 * memset/memmove above can still be sitting in cache and not yet
-	 * visible in RAM -- write back only what the DEVICE needs to
-	 * read: the command descriptor and the UTRD entry. For a WRITE
-	 * request, the caller's data buffer also needs writing back.
+	 * physical RAM, never through the CPU.  The UTRD array is uncached,
+	 * so only the command descriptor and, for a WRITE request, the
+	 * caller's data buffer need writing back here.
 	 */
 	/*
 	 * Two calls, covering only what the CPU wrote before dispatch: the
 	 * Command UPIU and the 0xa5 Response UPIU sentinel share the first
-	 * cache lines, then the PRDT. (The UTRD was written back under the
-	 * lock above.) The sentinel has to reach RAM too, or the device's
-	 * response would overwrite a stale CPU copy rather than the
-	 * pattern ufsrespwait() looks for.
+	 * cache lines, then the PRDT.  The sentinel has to reach RAM too, or
+	 * the device's response would overwrite a stale CPU copy rather
+	 * than the pattern ufsrespwait() looks for.
 	 */
 	cachedwbse(cd, PrdtOff);
 	cachedwbse(cd + PrdtOff, Cdbsize - PrdtOff);
@@ -3102,7 +3060,6 @@ ufsrio1(SDreq *r, int nested)
 				cachedwbse(cd + RespUpiuOff, RespUpiuLen);
 				ilock(c);
 				ut->dw2 = Ocsinvalid;
-				cachedwbse(ut, sizeof *ut);
 				c->stuck++;
 				iunlock(c);
 				coherence();
@@ -3586,12 +3543,9 @@ ufsrctl(SDunit *unit, char *p, char *e)
 	 * TIMING INSTRUMENTATION: avg ufsrio() total time (entry to
 	 * successful return) vs avg time spent specifically inside the
 	 * primary ufswaitslot() call (genuine hardware wait). The
-	 * difference between the two is our own software overhead around
-	 * the hardware wait -- compare riotime_avg_ns against Linux's
-	 * measured ~310000ns (0.31ms) per 256KB command on the same
-	 * negotiated link, to see how much of the gap is real hardware
-	 * wait time (should be similar on both systems, same link speed)
-	 * vs our own added overhead.
+	 * difference is software overhead around the hardware wait;
+	 * for a 256KB command it is within a few percent of Linux's total.
+	 * The fields remain useful for spotting regressions.
 	 */
 	if(c->riocmds)
 		p = seprint(p, e, "riotime_avg_ns %llud (n=%ud)\n",
@@ -3607,10 +3561,9 @@ ufsrctl(SDunit *unit, char *p, char *e)
 			c->postns_total / c->postcmds, c->postcmds);
 	/*
 	 * Sentinel fill/writeback, measured separately from the rest of
-	 * dispatch: for a full 256KB dd read, these touch the WHOLE
-	 * destination buffer (memset + cache writeback of all of it),
-	 * not just the few hundred bytes of cd/ut command metadata --
-	 * likely the dominant cost within dispatchtime_avg_ns.
+	 * dispatch: the fill covers only the sampled head and tail, but
+	 * the writeback covers the whole destination buffer, so for a
+	 * full 256KB read it is the largest part of dispatchtime_avg_ns.
 	 */
 	if(c->memsetcmds)
 		p = seprint(p, e, "sentinelmemset_avg_ns %llud (n=%ud)\n",

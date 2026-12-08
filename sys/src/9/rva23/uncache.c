@@ -91,3 +91,25 @@ ucalloc(usize size)
 {
 	return ucallocalign(size, 32, 0);
 }
+
+int
+ucrange(uvlong *base, uvlong *top)
+{
+	if(ucbase == -1)
+		return -1;
+	*base = ucbase;
+	*top = uctop;
+	return 0;
+}
+
+/*
+ * The carve-out is a bump allocator and never takes memory back.
+ * Drivers keep their usual free paths; freeing here would need a
+ * real allocator for no benefit, as the carve-out is only used for
+ * a few small, long-lived descriptor rings.
+ */
+void
+ucfree(void *v)
+{
+	USED(v);
+}

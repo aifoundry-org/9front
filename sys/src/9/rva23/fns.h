@@ -79,6 +79,7 @@ extern void kunmap(KMap*);
 extern uintptr mmukmap(uintptr, uintptr, usize);
 extern void kmapram(void);
 extern void kmapuc(void);
+extern long kmapread(Chan*, void*, long, vlong);
 extern void* vmap(uvlong, vlong);
 extern void vunmap(void*, vlong);
 extern void mmu1init(void);
@@ -87,6 +88,8 @@ extern void putasid(Proc*);
 extern void ucreserve(void);
 extern void* ucalloc(usize);
 extern void* ucallocalign(usize size, int align, usize span);
+extern void ucfree(void*);
+extern int ucrange(uvlong*, uvlong*);
 
 /* mem */
 extern void mmuidmap(uintptr*);
