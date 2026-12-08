@@ -1149,7 +1149,7 @@ ctlproc(void *)
 			case Rawon:
 				if(raw = (c == Rawon)){
 					r = 0;
-					nbsend(cook, &r);
+					send(cook, &r);
 				}
 			}
 			break;
@@ -1169,7 +1169,7 @@ ctlproc(void *)
 					free(s);
 				break;
 			}
-			nbsend(cook, &r);
+			send(cook, &r);
 			break;
 		}
 	}
