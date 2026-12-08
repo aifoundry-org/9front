@@ -438,11 +438,29 @@ i8250break(Uart* uart, int ms)
 	csr8w(ctlr, Lcr, 0);
 }
 
+/*
+ * Wait for the transmitter to take another byte, but not forever:
+ * a byte written before it does is lost, and an emulator may hold
+ * it off for as long as its host is not reading.  The bound is in
+ * time, as pc's i8250putc's, so it does not depend on how fast the
+ * register reads are.
+ */
+static void
+thrwait(Ctlr *ctlr)
+{
+	ulong t;
+
+	if(csr8r(ctlr, Lsr) & Thre)
+		return;
+	t = µs();
+	while(!(csr8r(ctlr, Lsr) & Thre) && µs() - t < 128000)
+		;
+}
+
 static void
 i8250kick(Uart* uart)
 {
 	Ctlr *ctlr = uart->regs;
-	int i;
 
 	if(ctlr->io == nil){
 		/* Fall back to SBI legacy putchar for the boot placeholder
@@ -452,8 +470,7 @@ i8250kick(Uart* uart)
 		return;
 	}
 	while(uart->op < uart->oe || uartstageoutput(uart) > 0){
-		for(i = 0; !(csr8r(ctlr, Lsr) & Thre) && i < 1000; i++)
-			;
+		thrwait(ctlr);
 		csr8o(ctlr, Thr, (uchar)*uart->op++);
 	}
 }
@@ -639,10 +656,15 @@ i8250enable(Uart* uart, int ie)
 			print("uarti8250: irq-driven on %s irq %d\n",
 				uart->name, ctlr->irq);
 		} else if(uart->console){
-			/* No IRQ from the DTB — fall back to 100-tick clock callback polling */
+			/*
+			 * no irq from the DTB, or *uartpoll: poll every tick,
+			 * the FIFO holding input between polls
+			 */
+			if(!ctlr->ispxa)
+				csr8o(ctlr, Fcr, FIFOena);
 			ctlr->poll = 1;
 			pollctlr = ctlr;
-			addclock0link(i8250poll, 100);
+			addclock0link(i8250poll, 1000/HZ);
 			ctlr->iena = 1;
 			print("uarti8250: input polling enabled on %s\n", uart->name);
 		}
@@ -846,14 +868,12 @@ static void
 i8250putc(Uart *uart, int c)
 {
 	Ctlr *ctlr = uart->regs;
-	int i;
 
 	if(ctlr->io == nil){
 		sbiputc((uchar)c);
 		return;
 	}
-	for(i = 0; !(csr8r(ctlr, Lsr) & Thre) && i < 1000; i++)
-		;
+	thrwait(ctlr);
 	csr8o(ctlr, Thr, (uchar)c);
 }
 
