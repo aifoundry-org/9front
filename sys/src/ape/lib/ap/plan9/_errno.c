@@ -19,14 +19,14 @@ static struct errmap {
 	{EINVAL,	"not in union"},
 	{EIO,		"mount rpc error"},
 	{EIO,		"mounted device shut down"},
-	{EPERM,	"mounted directory forbids creation"},
+	{EACCES,	"mounted directory forbids creation"},
 	{ENOENT,	"does not exist"},
 	{ENXIO,	"unknown device in # filename"},
 	{ENOTDIR,	"not a directory"},
 	{EISDIR,	"file is a directory"},
 	{EINVAL,	"bad character in file name"},
 	{EINVAL,	"file name syntax"},
-	{EPERM,	"permission denied"},
+	{EACCES,	"permission denied"},
 	{EPERM,	"inappropriate use of fd"},
 	{EINVAL,	"bad arg in system call"},
 	{EBUSY,	"device or object already in use"},
@@ -101,7 +101,16 @@ static struct errmap {
 	{ENOBUFS,	"insufficient buffer space"},
 	{EOPNOTSUPP,	"operation not supported"},
 	{EADDRINUSE,	"address in use"},
+	{EADDRNOTAVAIL,	"not a local IP address"},
 	{EGREG,		"unnamed error message"},
+
+	/* from lib9p, hjfs and the kernel */
+	{ENOENT,	"file not found"},
+	{EEXIST,	"already exists"},
+	{EEXIST,	"file exists"},
+	{EISDIR,	"is a directory"},
+	{ENOTDIR,	"create in non-directory"},
+	{ENOTDIR,	"walk in non-directory"},
 };
 
 #define NERRMAP	(sizeof(map)/sizeof(struct errmap))
