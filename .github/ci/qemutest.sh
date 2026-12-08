@@ -41,7 +41,7 @@ for t in "$@"; do
 		dtb=
 		mkdir -p "$(dirname "$out/$t")"
 		if command -v dts >/dev/null; then
-			$q -display none -machine dumpdtb="$out/$t.base.dtb" >/dev/null 2>&1 || exit 1
+			$q $QEMUARGS -display none -machine dumpdtb="$out/$t.base.dtb" >/dev/null 2>&1 || exit 1
 			dtc -q -I dtb -O dts "$out/$t.base.dtb" | dts >"$out/$t.dts" &&
 			dtc -q -I dts -O dtb -o "$out/$t.dtb" "$out/$t.dts" || exit 1
 			dtb="-dtb $out/$t.dtb"
