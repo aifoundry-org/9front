@@ -14,6 +14,7 @@ ARCH=\
 	#ppc\
 	rva20\
 	rva23\
+	maxion\
 	sgi\
 	teg2\
 	xen\
