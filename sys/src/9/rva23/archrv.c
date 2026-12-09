@@ -473,6 +473,9 @@ calibrate(void)
 			clintpertsc = 1;
 	}
 	tscperclintglob = tscperclint;
+	/* the cycle counter runs at the core clock */
+	if(mtime2 > 0 && tsc2 > 0)
+		m->cpumhz = ((uvlong)tsc2*timebase/mtime2 + MHZ/2) / MHZ;
 	if (1 || soc.newmach) {
 		print("%,llud clint ticks is %,llud rdtsc cycs, or ",
 			mtime2, tsc2);
@@ -988,6 +991,7 @@ cpustart(int hartid)
 	}
 	m->machno = hartid;
 	m->hartid = hartid;
+	m->cpumhz = MACHP(0)->cpumhz;	/* calibrate runs on cpu0 only */
 	/* prefer the stable Mach copy over the local param past here */
 	machinit();			/* stvec + active.machs[machno] */
 	mmu1init();			/* our own mmutop; loads satp */
