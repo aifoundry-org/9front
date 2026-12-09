@@ -237,6 +237,7 @@ extern int dtbnufs(void);
 extern Dtbufs *dtbufs(int);
 extern int dtbsocmatch(char*);
 extern int dtbmodelmatch(char*);
+extern char *dtbname(void);
 extern int dtbframebuffer(uvlong*, uvlong*);
 extern long dtbblob(uchar**);
 extern uchar *dtbchosen(char*, int*);

@@ -237,6 +237,17 @@ dtbmodelmatch(char *s)
 	return dtbrootmodel[0] != 0 && strstr(dtbrootmodel, s) != nil;
 }
 
+/* for cpuidprint: the root model, else the first root compatible */
+char*
+dtbname(void)
+{
+	if(dtbrootmodel[0] != 0)
+		return dtbrootmodel;
+	if(dtbrootcompat[0] != 0)
+		return dtbrootcompat;
+	return "RISC-V (dtb has no model - FIX IT!)";
+}
+
 Dtbether*
 dtbether(int i)
 {
