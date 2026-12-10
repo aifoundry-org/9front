@@ -57,7 +57,7 @@ kmapram(void)
 		if(ramslot(pa))
 			sv39[i] = PA2PTE(pa) | 0xcf;
 		else if(i < 6)
-			sv39[i] = PA2PTE(pa) | 0xcf | PTEIO;
+			sv39[i] = PA2PTE(pa) | 0xc7 | PTEIO;	/* no PTEEXEC */
 	}
 	kmapuc();
 
