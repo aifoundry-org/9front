@@ -39,8 +39,9 @@ ramslot(uintptr pa)
 }
 
 /*
- * Identity-map [0, UZERO) with 1GiB leaves: the first 6 slots
- * (devices) and those holding RAM; other slots stay unmapped.  Then
+ * Identity-map [0, UZERO) with 1GiB leaves: slots holding RAM with
+ * the PMA memory type, the remaining low slots (devices) with Svpbmt
+ * IO so MMIO is strongly ordered, everything else unmapped.  Then
  * the uncached RAM (kmapuc).  Nothing edits these tables later, so
  * the harts' copies of sv39 (mmu1init) never go stale.
  */
@@ -53,8 +54,10 @@ kmapram(void)
 	sv48[0] = ((((u64int)sv39)>>2)) | 1;
 	for(i = 0; i < UZERO/PGLSZ(2); i++){
 		pa = i*PGLSZ(2);
-		if(i < 6 || ramslot(pa))
+		if(ramslot(pa))
 			sv39[i] = PA2PTE(pa) | 0xcf;
+		else if(i < 6)
+			sv39[i] = PA2PTE(pa) | 0xc7 | PTEIO;	/* no PTEEXEC */
 	}
 	kmapuc();
 
