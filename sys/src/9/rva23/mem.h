@@ -6,11 +6,10 @@
 #define GiB		1073741824u		/* Gibi 000000000040000000 */
 
 /*
- * Sizes:
- * 	L0	L1	L2	L3
- *	4K	2M	1G	512G
- *	16K	32M	64G	128T
- *	64K	512M	4T	-
+ * Sv39 leaf sizes; RISC-V fixes the base page at 4K:
+ * 	L0	L1	L2
+ *	4K	2M	1G
+ * Sv48 would add L3=512G.
  */
 #define	PGSHIFT		12		/* log(BY2PG) */
 #define	BY2PG		(1ULL<<PGSHIFT)	/* bytes per page */
@@ -21,7 +20,7 @@
 #define EVASHIFT	39
 #define EVAMASK		((1ULL<<EVASHIFT)-1)
 
-#define PTSHIFT		(PGSHIFT-3)
+#define PTSHIFT		(PGSHIFT-3)	/* BY2PG/8 entries per table */
 #define PTLEVELS	(((EVASHIFT-PGSHIFT)+PTSHIFT-1)/PTSHIFT)
 /* satp's MODE for PTLEVELS: 8 Sv39, 9 Sv48, 10 Sv57 */
 #define SATPMODE	((PTLEVELS+5ULL)<<60)
