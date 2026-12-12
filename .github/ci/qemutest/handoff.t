@@ -1,5 +1,7 @@
-# SBI cold-boots hart 2, which hands the boot to hart 0; all harts
-# come up.  OpenSBI 1.7 honours cold-boot-harts, QEMU 8.2's doesn't.
+# SBI cold-boots hart 2.  The kernel boots on that hart as logical cpu0,
+# and starts harts 1 and 3 as cpu1 and cpu3; hart 0 is skipped because
+# cpu0 already owns MACHP(0).  OpenSBI 1.7 honours cold-boot-harts,
+# QEMU 8.2's doesn't.
 SMP=4
 QEMUARGS="-bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin"
 dts() {
@@ -19,8 +21,8 @@ script() {
 	cat <<'X'
 want "Boot HART ID"
 wantnot "\n" ": 2\r"
-want "hartid 0 dtb"
+want "hartid 2 dtb"
 rc
-has {cat /dev/sysstat} "          0 " "          3 "
+has {cat /dev/sysstat} "          0 " "          1 " "          3 "
 X
 }
