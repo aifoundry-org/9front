@@ -1,0 +1,34 @@
+ET-SoC-1 Maxion
+
+the kernel is ../rva23, with ../rva20's timer, cache and DMA files,
+plus the files here.
+
+more than one hart
+
+the kernel never uses LR (erratum RTLMAX-635); cas.c provides
+cmpswap.  user code still can: in libc, agetl, acasl, agetv,
+acasv, agetp, acasp, cas, casp, casv and loadlinked use LR, so
+programs calling them should not run with more than one hart.  in
+the boot file system aux/kbdfs, mntgen and auth/factotum contain
+such code, but nothing in them calls it directly.
+
+with conf.nmach > 1, rva23 sets conf.copymode (as arm64 does): a
+forked child copies a page the first time it reads it, not when it
+writes it.
+
+memory
+
+pexit posts the wait message before it frees the process's
+segments, so a large process's memory can still be in use after
+its parent's wait returns.  a large allocation straight after can
+then run the pager out, and with no swap it kills processes
+("Killed: Insufficient physical memory").  wait a few seconds.
+
+the packet mailbox
+
+the host polls the page across PCIe with uncached reads, so the
+link's speed shows in the throughput: TCP runs at about 7 Mbit/s
+with the card's link at 16 GT/s and at 3.7 to 4 at 2.5 GT/s.
+lspci -vv on the host shows the speed in LnkSta.  a root port
+whose LnkCtl2 target speed is 2.5 GT/s holds the link there until
+the target is raised and the link retrained.
