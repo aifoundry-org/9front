@@ -19,6 +19,8 @@
 
 extern u64int *sv48;
 
+uintptr	bootsatp;	/* kmapram's satp, for cpumain (l.s) */
+
 static uintptr ramlo, ramhi;	/* the RAM window */
 
 void
@@ -156,6 +158,7 @@ kmapram(void)
 			mapleaf(n->base, 0, attr);
 	}
 	satp = ((uintptr)sv48>>12) | SATPMODE;
+	bootsatp = satp;
 	coherence();
 	wsatp(satp);
 	if(rsatp() != satp)
