@@ -356,24 +356,38 @@ vqharvest(Ctlr *c)
 {
 	Vqueue *q;
 	Slot *s;
-	int id, free, m, i;
+	int id, free, m, i, freed;
 
 	q = c->vq;
 	m = q->size-1;
+	freed = 0;
 	ilock(q);
 	while((q->lastused ^ q->used->idx) & 0xFFFF){
+		coherence();	/* used entry and reply after used->idx */
 		i = q->lastused++ & m;
 		id = q->usedent[i].id;
 		s = q->rock[id];
 		q->rock[id] = nil;
 		if(s != nil){
 			s->inlen = q->usedent[i].len;
-			s->next = nil;
-			if(c->donetl != nil)
-				c->donetl->next = s;
-			else
-				c->done = s;
-			c->donetl = s;
+			if(s->inlen == 0 && s->in[Otype] == Rwstat){
+				/* qemu's Rwstat to a sync wstat claims 0 bytes */
+				s->inlen = Obody;
+				PBIT32(s->in, Obody);
+			}
+			if(s->inlen < Obody){
+				/* cancelled by Tflush: the Rflush is its only reply */
+				s->next = c->free;
+				c->free = s;
+				freed = 1;
+			} else {
+				s->next = nil;
+				if(c->donetl != nil)
+					c->donetl->next = s;
+				else
+					c->done = s;
+				c->donetl = s;
+			}
 		}
 		do {
 			free = id;
@@ -385,6 +399,8 @@ vqharvest(Ctlr *c)
 	}
 	iunlock(q);
 	wakeup(&c->rr);
+	if(freed)
+		wakeup(&c->wr);
 }
 
 static void
@@ -1038,6 +1054,7 @@ v9write(Chan *c, void *a, long n, vlong)
 	}
 	s->op = m[Otype];
 	s->fid = 0;
+	s->in[Otype] = 0;	/* no reply yet, for vqharvest */
 	switch(s->op){
 	case Topen:
 	case Tcreate:
