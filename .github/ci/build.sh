@@ -17,9 +17,8 @@ cp adm/timezone/US_Pacific adm/timezone/local
 mkdir -p cfg/9
 echo "/usr/glenda/bin/rc/buildarch $1 && echo BATCH-PASS || echo BATCH-FAIL" >cfg/9/cpustart
 
-# The launcher's default of one CPU matters: build runs a mk job per CPU
-# and concurrent jobs stall the 9P root.
-SERVICE=cpu expect <<EOF
+# build runs a mk job per guest CPU: give the guest the host's.
+SMP=${SMP:-$(getconf _NPROCESSORS_ONLN)} SERVICE=cpu expect <<EOF
 spawn .github/ci/qemu -amd64
 expect -timeout -1 BATCH-PASS {exit 0} BATCH-FAIL {exit 1} eof {exit 1}
 EOF
