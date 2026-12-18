@@ -9,6 +9,8 @@
 #include "riscv64.h"
 #include "cpucap.h"
 
+extern Socmod* knownsoc[];
+
 #define EXT(let) (1LL << ((let) - 'A'))
 #define EXTIMA	(EXT('I') | EXT('M') | EXT('A'))
 #define EXTFD	(EXT('F') | EXT('D'))
@@ -127,6 +129,7 @@ ourcpu(void)
 void
 socidentify(void)
 {
+	Socmod **p;
 	vlong v, a, i;
 
 	v = sbigetmvendorid();
@@ -135,6 +138,20 @@ socidentify(void)
 	soc.vendor = (u32int)(v < 0? 0: v);
 	soc.arch   = (u32int)(a < 0? 0: a);
 	soc.impl   = (u32int)(i < 0? 0: i);
+
+	/*
+	 * Pick the SoC module now, before any device reset, so a board
+	 * can set soc.hobbled (used by mpinit) and other bring-up flags
+	 * that the first chandevreset() must see.  archinit later makes
+	 * the same choice again and runs the module's init hook.
+	 */
+	for(p = knownsoc; *p != nil; p++)
+		if(dtbsocmatch((*p)->compat) && ((*p)->model == nil || dtbmodelmatch((*p)->model))){
+			socmod = *p;
+			if(socmod->early != nil)
+				socmod->early();
+			break;
+		}
 
 	print("socidentify: vendor %#ullx arch %#ullx impl %#ullx plic %#p aplic %#p imsic %#p\n",
 		soc.vendor, soc.arch, soc.impl, soc.plic, soc.aplic, soc.imsic);
@@ -926,10 +943,16 @@ hsmstartall(void)
 	/*
 	 * start any stopped harts, up to *ncpu of them.  We index Mach by hartid,
 	 * and on platforms we've tested so far, K1 hart ids are contiguous from 0.
+	 * Logical cpu0 is the boot hart, so if that is not hart 0, starting
+	 * hart 0 would reuse MACHP(0) and active.machs[0]; skip it.
 	 */
 	for (hart = soc.hobbled; hart < HARTMAX && hart < conf.nmach; hart++) {
 		if (hart == m->hartid) {
 			iprint("hart %d is me, already running\n", hart);
+			continue;
+		}
+		if (hart == 0) {
+			iprint("hart 0 skipped; cpu0 is hart %d\n", m->hartid);
 			continue;
 		}
 		hartst = &harts[hart];
@@ -962,10 +985,10 @@ hsmstartall(void)
 }
 
 /*
- * Dedicated scheduler/trap stacks for secondary harts, indexed by hartid.
- * cpumain (l.s) sets each secondary's SP to the top of its slot instead of
- * its 8K Mach page.  cpu0 is unaffected (it stacks at MACHADDR(MAXMACH), set
- * in _start), so cpustack[0] is unused.
+ * Dedicated scheduler/trap stacks, indexed by real hartid.
+ * _start (l.s) gives the boot hart the top of its slot, and cpumain gives each 
+ * secondary hart the top of its own, rather than stacking in the 8K Mach page.  
+ * The boot hart (logical cpu0) may be any hart id; MACHP(0) is still cpu0.
  */
 uchar cpustack[MAXMACH][CPUSTACKSIZE];
 

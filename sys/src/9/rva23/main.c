@@ -213,6 +213,10 @@ void
 main(u64int hartid, uintptr dtb)
 {
 	extern uintptr dtbphys;
+	extern uchar cpustack[MAXMACH][CPUSTACKSIZE];
+	extern char bdata[], edata[], end[], etext[];
+	static ulong vfy = 0xcafebabe;
+	int h;
 
 	dtbphys = dtb;
 
@@ -224,21 +228,17 @@ main(u64int hartid, uintptr dtb)
 		 * MACHP(MAXMACH-1) the lowest.  These pages aren't in bss, and
 		 * cpumain (l.s) doesn't clear them, so a secondary hart would
 		 * otherwise start on a garbage Mach (e.g. m->ilockdepth != 0,
-		 * panicking in sched()).  Safe here: cpu0's boot stack and
-		 * L1TOP live below MACHADDR(MAXMACH-1), and no secondary has
-		 * started yet (mpinit() runs much later).
+		 * panicking in sched()).  Safe here: L1TOP lives below
+		 * MACHADDR(MAXMACH-1), and no secondary has started yet
+		 * (mpinit() runs much later).
 		 */
 		memset(MACHP(MAXMACH-1), 0, KTZERO-(uintptr)MACHP(MAXMACH-1));
 	}
 
 	if (once) panic("main entered twice");
-	once++;
 	while(i == 0); // BUG: does not reload i
 	i = 1; // in case you use GDB to bump PC, make sure i is updated.
 	if (!m->machno) {
-		extern char bdata[], edata[], end[], etext[];
-		static ulong vfy = 0xcafebabe;
-
 		if (vfy != 0xcafebabe){
 			sbiputc('Z');
 			memmove(bdata, etext, edata - bdata);
@@ -247,9 +247,15 @@ main(u64int hartid, uintptr dtb)
 			sbiputc('?');
 			panic("misaligned data segment");
 		}
-		vfy = 0;
 	}
-	memset(edata, 0, end - edata);		/* zero bss */
+	/*
+	 * Zero bss, except cpustack: the boot stack is in cpustack[hartid]
+	 * (l.s _start), and a hart handing off the boot may still be parked
+	 * on its own stack. Stacks don't need to be zeroed.
+	 */
+	memset(edata, 0, (uchar*)cpustack - (uchar*)edata);
+	memset(cpustack + nelem(cpustack), 0,
+		(uchar*)end - (uchar*)(cpustack + nelem(cpustack)));
 	m->hartid = hartid;
 	machinit();
 #ifdef XXX
@@ -270,6 +276,28 @@ main(u64int hartid, uintptr dtb)
 	uartconsinit();
 	quotefmtinstall();
 	bootargsinit();
+	socidentify();
+	/*
+	 * A hobbled hart has no S-mode interrupt context.  Hand the boot to a 
+         * usable hart: it enters _start again and reinitializes everything except cpustack, 
+	 * so do this before one-time state is set, and park without touching bss.
+	 */
+	if(hartid < soc.hobbled){
+		for(h = soc.hobbled; h < MAXMACH; h++){
+			if(h == hartid)
+				continue;
+			if(sbihartstart(h, PADDR(_start), dtb) < 0){
+				print("boot hart %d hobbled; hart %d won't start\n",
+					hartid, h);
+				continue;
+			}
+			sbihartstop();
+			for(;;)
+				;
+		}
+		panic("no usable boot hart");
+	}
+	once++;
 	meminit();
 	print("meminit done\n");
 	confinit();
@@ -284,7 +312,6 @@ main(u64int hartid, uintptr dtb)
 	trapinit(); print("DONE 	trapinit();\n");
 	fpuinit(); print("DONE 	fpuinit();\n");
 #endif
-	socidentify();		/* must precede intrinit: sets soc.plic */
 	intrinit();
 	clockinit();
 	if(timebase == 0){
