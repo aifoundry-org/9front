@@ -45,11 +45,19 @@ $BIN/init: $O.init  # hack, install location is not target
 	for(objtype in $CPUS) mk $MKFLAGS $stem
 
 %.dirs:V:
+	fail=/tmp/mk.$pid.dirs
+	rm -f $fail
 	for(i in $DIRS) @{
 		cd $i
 		echo mk $i
-		mk $MKFLAGS $stem
+		mk $MKFLAGS $stem || echo $i >>$fail
 	}
+	if(test -s $fail){
+		echo 'mk: failed in' `{cat $fail}
+		rm -f $fail
+		exit failed
+	}
+	rm -f $fail
 
 %.tests:V:
 	@{cd test && mk $MKFLAGS $stem}
