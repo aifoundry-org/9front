@@ -1,0 +1,75 @@
+git-scm: Git 2.56.1 for 9front, built with APE
+
+This is a subset of the Git sources: what is needed to build git
+and its helper programs with pcc, plus the shell scripts and
+templates Git installs.  The tests, documentation, translations,
+Perl and Tcl parts are left out.  COPYING has Git's licence.
+
+Build and install:
+
+	cd /sys/src/cmd/git-scm
+	mk install
+
+This needs the APE fixes of the same tree.  Programs and scripts go
+in /$objtype/bin/git-scm, templates in
+/sys/lib/git-scm/share/git-core/templates, and the system-wide
+configuration is read from /sys/lib/git-scm/etc/gitconfig.
+
+/bin/git is already taken by git(1), the native implementation, so
+put this one in front of it where you want it:
+
+	bind -b /bin/git-scm /bin
+
+The scripts and some commands (rebase -i, mergetool, filter-branch)
+run /bin/ape/sh and expect POSIX tools such as sed and awk in $path.
+Output is not paged unless GIT_PAGER or core.pager says so (try p).
+Git uses its default editor, ed, only when TERM is set, so set
+EDITOR, GIT_EDITOR or core.editor for commit messages.
+
+Hooks and other scripts git runs are executed directly, so the
+customary #!/bin/sh first line needs a /bin/sh:
+
+	bind -a /bin/ape /bin
+
+Not available: http and https transports (no curl), threads, gettext,
+iconv, mmap, symbolic links, and the fsmonitor daemon.  The local,
+git:// and ssh transports work, and git daemon serves git://.
+
+For ssh, git runs gitssh, which turns git's OpenSSH-style arguments
+into ssh(1) ones: a port in an ssh:// URL becomes tcp!host!port, and
+protocol version 2 is asked for in the remote command because ssh(1)
+cannot pass GIT_PROTOCOL in the environment.  As with ssh(1), the key
+must be in factotum and the server's thumbprint in
+$home/lib/sshthumbs; the thumbprint is recorded under the dial
+string, e.g. server=tcp!host!2222 for port 2222.  scp-like addresses
+take the dial string too: user@tcp!host!2222:path.
+
+git daemon needs an address it can listen on: with --listen=127.0.0.1
+that means a loopback interface (ip/ipconfig loopback /dev/null 127.1).
+
+The Plan 9 changes to Git are in plan9/ (headers that complete APE
+and a few compat functions) and small portability fixes in Git
+proper:
+	- function pointer types made to match (odb/source-packed.c,
+	  config.c)
+	- on-disk headers packed to 4 bytes (pack.h, read-cache-ll.h,
+	  pack-revindex.c); 6c pads structures to 8
+	- CSPRNG_DEVICE to read /dev/random
+	- DEFAULT_SSH, the ssh command used when nothing else says, so
+	  that git runs gitssh
+	- clone copies objects instead of hard linking them
+	- range-diff sizes its memory limit by size_t, which is 32 bits
+	- initializers in forms the compiler takes: no designated
+	  bitfields after the first of a group, nested members in
+	  braces, compound literals as complete positional lists;
+	  rev_info_init() replaces REV_INFO_INIT
+
+This directory is generated, mkfile included, from a Git tree that
+carries these changes, by plan9/vendor.sh run on a Unix host with
+GNU make and Python:
+
+	plan9/vendor.sh /path/to/9front/sys/src/cmd/git-scm
+
+Git's Makefile, with the settings in config.mak (NO_CURL,
+NO_PTHREADS, NO_MMAP, NO_REGEX, ...), decides the objects and the
+compiler flags for each file.

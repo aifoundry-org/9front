@@ -339,14 +339,16 @@ fswstat(Req *r)
 		f->mode = r->d.mode;
 		f->qid.type = f->mode >> 24;
 	}
-	if(r->d.name[0] != '\0'){
+	if(r->d.name[0] != '\0' && strcmp(r->d.name, f->name) != 0){
 		free(f->name);
 		f->name = estrdup9p(r->d.name);
+		if(f->parent != nil)
+			accessfile(f->parent, AWRITE);
 	}
-	if(r->d.length != ~0 && r->d.length != f->length)
+	if(r->d.length != ~0 && r->d.length != f->length){
 		truncfile(f, r->d.length);
-
-	accessfile(f, AWRITE);
+		accessfile(f, AWRITE);
+	}
 	if(r->d.mtime != ~0){
 		f->mtime = r->d.mtime;
 	}
@@ -361,10 +363,10 @@ Perm:
 void
 fscreate(Req *r)
 {
-	File *f;
+	File *f, *d;
 	int p;
 
-	f = r->fid->file;
+	f = d = r->fid->file;
 	p = r->ifcall.perm;
 	if((p & DMDIR) != 0)
 		p = (p & ~0777) | ((p & f->mode) & 0777);
@@ -376,6 +378,7 @@ fscreate(Req *r)
 	}
 	f->atime = f->mtime = time(0);
 	f->aux = nil;
+	accessfile(d, AWRITE);
 	r->fid->file = f;
 	r->ofcall.qid = f->qid;
 	respond(r, nil);
@@ -432,12 +435,24 @@ fsstart(Srv *)
 	}
 }
 
+void
+fsremove(Req *r)
+{
+	File *f;
+
+	f = r->fid->file;
+	if(f != nil && f->parent != nil)
+		accessfile(f->parent, AWRITE);
+	respond(r, f != nil ? nil : "no file");
+}
+
 Srv fs = {
 	.open=		fsopen,
 	.read=		fsread,
 	.write=		fswrite,
 	.wstat=		fswstat,
 	.create=	fscreate,
+	.remove=	fsremove,
 	.destroyfid=	fsdestroyfid,
 
 	.start=		fsstart,
