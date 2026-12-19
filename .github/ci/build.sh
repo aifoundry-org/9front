@@ -22,7 +22,9 @@ mkdir -p cfg/9
 echo "/usr/glenda/bin/rc/buildarch $1 && echo BATCH-PASS || echo BATCH-FAIL" >cfg/9/cpustart
 
 # build runs a mk job per guest CPU: give the guest the host's.
-SMP=${SMP:-$(getconf _NPROCESSORS_ONLN)} SERVICE=cpu expect <<EOF
+# Each job linking a git-scm program takes some 360M, more than the
+# launcher's default 512M leaves free even for one.
+SMP=${SMP:-$(getconf _NPROCESSORS_ONLN)} MEM=${MEM:-4G} SERVICE=cpu expect <<EOF
 spawn .github/ci/qemu -amd64
 expect -timeout -1 BATCH-PASS {exit 0} BATCH-FAIL {exit 1} eof {exit 1}
 EOF
