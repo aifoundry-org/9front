@@ -171,17 +171,17 @@ int
 Hfmt(Fmt *fmt)
 {
 	Hash h;
-	int i, n, l;
-	char c0, c1;
+	int i, l, n, nhex;
 
-	l = 0;
 	h = va_arg(fmt->args, Hash);
-	for(i = 0; i < hashsz; i++){
-		n = (h.h[i] >> 4) & 0xf;
-		c0 = (n >= 10) ? n-10 + 'a' : n + '0';
-		n = h.h[i] & 0xf;
-		c1 = (n >= 10) ? n-10 + 'a' : n + '0';
-		l += fmtprint(fmt, "%c%c", c0, c1);
+	nhex = hashsz*2;
+	if(fmt->flags & FmtPrec)
+		if(fmt->prec < nhex)
+			nhex = fmt->prec;
+	l = 0;
+	for(i = 0; i < nhex; i++){
+		n = (h.h[i/2] >> (i & 1 ? 0 : 4)) & 0xf;
+		l += fmtprint(fmt, "%c", n >= 10 ? n - 10 + 'a' : n + '0');
 	}
 	return l;
 }

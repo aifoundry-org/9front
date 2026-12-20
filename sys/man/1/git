@@ -109,6 +109,9 @@ git/pull, git/rm, git/serve, git/hist \- manage git repositories
 ]
 [
 .B -s
+[
+.B -h
+]
 ]
 [
 .I files ...
@@ -433,6 +436,9 @@ option logs starting from the provided commit, instead of
 The
 .B -s
 option shows a summary of the commit, instead of the full message.
+The
+.B -h
+option formats the summary in a denser human-readable way.
 The
 .B -n
 .I count

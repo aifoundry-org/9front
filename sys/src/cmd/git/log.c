@@ -14,6 +14,7 @@ Biobuf	*out;
 char	*queryexpr;
 char	*commitid;
 int	shortlog;
+int	human;
 int	msgcount = -1;
 
 Objset	done;
@@ -141,21 +142,60 @@ nextline(char *p, char *e)
 }
 
 static int
+printelide(char *s, int len, int rmax, char stop)
+{
+	int c, o = 0;
+	char *next = s;
+	Rune r;
+	if(!s)
+		return 0;
+	++rmax;
+	for(; o < rmax && next - s < len; ++o){
+		if(!*next || *next == stop || !fullrune(next, len - (next - s)))
+			break;
+		c = chartorune(&r, next);
+		if(!c)
+			break;
+		if(o < rmax - 1)
+			Bputrune(out, r);
+		next += c;
+	}
+	if(o == rmax)
+		Bputrune(out, 0x2026); /* … */
+	return o;
+}
+
+static int
+printauthor(char *s, int rmax)
+{
+	if(!s)
+		return 0;
+	char *next = strchr(s, '<');
+	return printelide(next ? next + 1 : s, rmax * 4, rmax, '>');
+}
+
+static int
 show(Object *o)
 {
 	Tm tm;
 	char *p, *q, *e;
 
 	assert(o->type == GCommit);
+	tmtime(&tm, o->commit->mtime, tzload("local"));
 	if(shortlog){
 		p = o->commit->msg;
 		e = p + o->commit->nmsg;
 		q = nextline(p, e);
-		Bprint(out, "%H ", o->hash);
-		Bwrite(out, p, q - p);
+		Bprint(out, human ? "%.8H " : "%H ", o->hash);
+		if (human){
+			printelide(p, q - p, 72, 0);
+			Bprint(out, "\t%τ", tmfmt(&tm, "YYYYMMDD hh:mm "));
+			printauthor(o->commit->author, 20);
+		}else{
+			Bwrite(out, p, q - p);
+		}
 		Bputc(out, '\n');
 	}else{
-		tmtime(&tm, o->commit->mtime, tzload("local"));
 		Bprint(out, "Hash:\t%H\n", o->hash);
 		Bprint(out, "Author:\t%s\n", o->commit->author);
 		if(o->commit->committer != nil
@@ -263,7 +303,7 @@ reporel(char *s)
 static void
 usage(void)
 {
-	fprint(2, "usage: %s [-s] [-e expr | -c commit] files..\n", argv0);
+	fprint(2, "usage: %s [-s [-h]] [-e expr | -c commit] files..\n", argv0);
 	exits("usage");
 }
 
@@ -282,6 +322,9 @@ main(int argc, char **argv)
 		break;
 	case 's':
 		shortlog++;
+		break;
+	case 'h':
+		human++;
 		break;
 	case 'n':
 		msgcount = atoi(EARGF(usage()));
