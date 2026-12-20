@@ -438,7 +438,8 @@ The
 option shows a summary of the commit, instead of the full message.
 The
 .B -h
-option formats the summary in a denser human-readable way.
+option formats the summary in a denser human-readable way,
+including branch and tag names pointing at the commit.
 The
 .B -n
 .I count

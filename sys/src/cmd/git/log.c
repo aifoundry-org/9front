@@ -10,12 +10,21 @@ struct Pfilt {
 	int	nsub;
 };
 
+typedef struct Refdec Refdec;
+struct Refdec {
+	Hash	h;
+	char	*name;
+	int	prio;
+};
+
 Biobuf	*out;
 char	*queryexpr;
 char	*commitid;
 int	shortlog;
 int	human;
 int	msgcount = -1;
+int	ndec;
+Refdec	*dec;
 
 Objset	done;
 Objq	objq;
@@ -175,6 +184,159 @@ printauthor(char *s, int rmax)
 }
 
 static int
+peeltag(Hash *h)
+{
+	Object *o;
+	char buf[128];
+	int i;
+
+	for(i = 0; i < 32; i++){
+		if((o = readobject(*h)) == nil)
+			return -1;
+		if(o->type != GTag){
+			if(o->type != GCommit){
+				unref(o);
+				return -1;
+			}
+			unref(o);
+			return 0;
+		}
+		if(o->size < 7 + hashsz*2 || strncmp(o->data, "object ", 7) != 0){
+			unref(o);
+			return -1;
+		}
+		memcpy(buf, o->data + 7, hashsz*2);
+		buf[hashsz*2] = 0;
+		unref(o);
+		if(hparse(h, buf) == -1)
+			return -1;
+	}
+	werrstr("tag chain too deep");
+	return -1;
+}
+
+static void
+adddec(Hash h, char *name, int prio)
+{
+	dec = erealloc(dec, (ndec + 1)*sizeof(Refdec));
+	dec[ndec].h = h;
+	dec[ndec].name = name;
+	dec[ndec].prio = prio;
+	ndec++;
+}
+
+static int
+deccmp(void *pa, void *pb)
+{
+	Refdec *a, *b;
+	int c;
+
+	a = pa;
+	b = pb;
+	if((c = memcmp(a->h.h, b->h.h, hashsz)) != 0)
+		return c;
+	if(a->prio != b->prio)
+		return a->prio - b->prio;
+	return strcmp(a->name, b->name);
+}
+
+static void
+loaddecorations(void)
+{
+	Hash *refs, h, headhash;
+	char **names, buf[256], *p, *headref, *s, *disp;
+	int fd, i, n, nrefs, kind, detached;
+
+	headref = nil;
+	detached = 0;
+	if((fd = open(".git/HEAD", OREAD)) != -1){
+		n = readn(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		if(n > 0){
+			buf[n] = 0;
+			p = strip(buf);
+			if(strncmp(p, "ref:", 4) == 0){
+				p += 4;
+				while(*p == ' ' || *p == '\t')
+					p++;
+				headref = estrdup(p);
+			}else if(hparse(&headhash, p) == 0)
+				detached = 1;
+		}
+	}
+	if((nrefs = listrefs(&refs, &names)) == -1){
+		free(headref);
+		return;
+	}
+	for(i = 0; i < nrefs; i++){
+		s = names[i];
+		if(strncmp(s, "heads/", 6) == 0){
+			s += 6;
+			kind = 1;
+			h = refs[i];
+		}else if(strncmp(s, "remotes/", 8) == 0){
+			s += 8;
+			kind = 2;
+			h = refs[i];
+		}else if(strncmp(s, "tags/", 5) == 0){
+			s += 5;
+			kind = 3;
+			h = refs[i];
+			if(peeltag(&h) == -1)
+				continue;
+		}else
+			continue;
+		if(headref != nil
+		&& strncmp(headref, "refs/", 5) == 0
+		&& strcmp(headref + 5, names[i]) == 0){
+			disp = smprint("HEAD -> %s", s);
+			adddec(h, disp, 0);
+		}else if(kind == 3){
+			disp = smprint("tag: %s", s);
+			adddec(h, disp, kind);
+		}else
+			adddec(h, estrdup(s), kind);
+	}
+	for(i = 0; i < nrefs; i++)
+		free(names[i]);
+	free(names);
+	free(refs);
+	free(headref);
+	if(detached)
+		adddec(headhash, estrdup("HEAD"), 0);
+	if(ndec > 1)
+		qsort(dec, ndec, sizeof(Refdec), deccmp);
+}
+
+static int
+showdecorations(Hash *h)
+{
+	int lo, hi, mid, i;
+
+	if(ndec == 0)
+		return 0;
+	lo = 0;
+	hi = ndec;
+	while(lo < hi){
+		mid = (lo + hi)/2;
+		if(memcmp(dec[mid].h.h, h->h, hashsz) < 0)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	if(lo == ndec || memcmp(dec[lo].h.h, h->h, hashsz) != 0)
+		return 0;
+	Bputc(out, '(');
+	for(i = lo; i < ndec && memcmp(dec[i].h.h, h->h, hashsz) == 0; i++){
+		if(i > lo)
+			Bprint(out, ", ");
+		Bprint(out, "%s", dec[i].name);
+	}
+	Bprint(out, ") ");
+	return 1;
+}
+
+static int
 show(Object *o)
 {
 	Tm tm;
@@ -188,6 +350,8 @@ show(Object *o)
 		q = nextline(p, e);
 		Bprint(out, human ? "%.8H " : "%H ", o->hash);
 		if (human){
+			if (!showdecorations(&o->hash))
+				Bputc(out, ' ');
 			printelide(p, q - p, 72, 0);
 			Bprint(out, "\t%τ", tmfmt(&tm, "YYYYMMDD hh:mm "));
 			printauthor(o->commit->author, 20);
@@ -357,6 +521,8 @@ main(int argc, char **argv)
 		sysfatal("chdir: %r");
 
 	tmfmtinstall();
+	if(human && shortlog)
+		loaddecorations();
 	out = Bfdopen(1, OWRITE);
 	if(queryexpr != nil)
 		showquery(queryexpr);
