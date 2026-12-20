@@ -22,6 +22,9 @@ git/pull, git/rm, git/serve, git/hist \- manage git repositories
 .PP
 .B git/clone
 [
+.B -m
+]
+[
 .I remote
 [
 .I local
@@ -234,7 +237,11 @@ Passing a directory name will cause the repository to be created
 there instead.
 Passing the
 .B -b
-option will cause the repository to be initialized as a bare repository.
+.I branch
+option will cause the repository to be initialized
+with
+.I branch
+as the default branch.
 Passing the
 .B -u
 .I upstream
@@ -260,6 +267,19 @@ If not specified, the repository will be cloned into the last path component
 of the clone source, with the
 .B .git
 stripped off if present.
+Passing the
+.B -m
+option will clone the repository as a mirror (bare) repository:
+all objects and refs are fetched, with no working tree checked out.
+Branches are stored under
+.B .git/refs/remotes/origin
+and exposed as symrefs under
+.B .git/refs/heads ,
+so the result can be served with
+.IR git/serve .
+HEAD points at the remote's default branch.
+A bare repository can be updated later with
+.BR "git/pull -f" .
 .PP
 .I Git/push
 is used to push the current changes to a remote repository.
