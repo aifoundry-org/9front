@@ -149,7 +149,11 @@ static u64int vpn(uintptr va, int level)
 static uintptr 
 ptephys(uintptr pte)
 {
-	return (pte & ~(0xFFFFULL<<48 | BY2PG-1))<<2;
+	/*
+	 * The physical address starts at bit 10; the low ten bits are
+	 * flags.  Svpbmt lives above the address, so drop it first.
+	 */
+	return ((pte & ~(3ULL<<61))>>10)<<12;
 }
 
 /* there are still a few nasty assumptions in here about
@@ -232,6 +236,25 @@ usertokernel(void *v)
 	}
 	if (Spew)print("usertokernel %p -> pte %p contains %p phys %p v %p\n", v, pte, *pte, ptephys(*pte), kmapaddr(ptephys(*pte)));
 	return kmapaddr((uintptr)pte);
+}
+
+/*
+ * Physical address of the page containing v, or -1 if it is not present
+ * or lacks the access the DMA needs (wr means the device will write it).
+ */
+uvlong
+userpa(void *v, int wr)
+{
+	uintptr *pte;
+
+	pte = mmuwalk((uvlong)v & -BY2PG, 0);
+	if(pte == nil || (*pte & PTEVALID) == 0)
+		return -1;
+	if(wr && (*pte & PTEWRITE) == 0)
+		return -1;
+	if(!wr && (*pte & PTEREAD) == 0)
+		return -1;
+	return ptephys(*pte);
 }
 
 static Proc *asidlist[256];
