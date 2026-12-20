@@ -2,7 +2,7 @@
 rfork en
 . /sys/lib/git/common.rc
 
-flagfmt='d:debug, b:branch branch'; args='remote [local]'
+flagfmt='d:debug, b:branch branch, m:mirror'; args='remote [local]'
 eval `''{aux/getflags $*} || exec aux/usage
 if(~ $debug 1)
 	debug=(-d)
@@ -13,7 +13,7 @@ local=$2
 if(~ $#remote 0)
 	exec aux/usage
 if(~ $#local 0)
-	local=`$nl{basename `$nl{echo $remote | sed 's@.*/([^/]+)/*$@\1@'} .git}
+	local=`$nl{echo $remote | sed 's@/*$@@' | sed 's@.*/\([^/]*\)$@\1@' | sed 's@\.git$@@'}
 if(~ $#branch 1)
 	branchflag=(-b $branch)
 
@@ -26,31 +26,35 @@ fn clone{
 	mkdir -p $local/.git/fs
 	mkdir -p $local/.git/objects/pack/
 	mkdir -p $local/.git/refs/heads/
-	
+
 	cd $local
-	
-	>>.git/config {
-		echo '[remote "origin"]'
-		echo '	url='$remote
-	}
-	{git/get  $debug $branchflag $remote >[2=3] | awk '
+	hashfmt=()
+	{git/get  -c $debug $branchflag $remote >[2=3] | awk '
 		BEGIN{
 			headref=""
 			if(ENVIRON["branch"] != "")
 				headref="refs/remotes/origin/"ENVIRON["branch"]
 			headhash=""
+			mirror = ENVIRON["mirror"] != ""
 		}
 		/^symref / && headref == "" {
 			if($2 == "HEAD"){
 				gsub("^refs/heads", "refs/remotes/origin", $3)
-				gsub("^refs/tags", "refs/remotes/origin/tags", $3)
+				if(!mirror)
+					gsub("^refs/tags", "refs/remotes/origin/tags", $3)
+				headref=$3
 			}
 		}
 		/^remote /{
 			if($2=="HEAD"){
 				headhash=$3
 			}else if(match($2, "^refs/(heads|tags)/")){
-				gsub("^refs/heads", "refs/remotes/origin", $2)
+				hname = ""
+				if(match($2, "^refs/heads/")){
+					hname = $2
+					gsub("^refs/heads", "refs/remotes/origin", $2)
+					gsub("^refs/heads/", "", hname)
+				}
 				if($2 == headref || (headref == "" && $3 == headhash))
 					headref=$2
 				outfile = ".git/" $2
@@ -59,23 +63,54 @@ fn clone{
 				system(sprintf("mkdir -p %q", outdir))
 				print $3 > outfile
 				close(outfile)
+				if(mirror && hname != ""){
+					outfile = ".git/refs/heads/" hname
+					outdir = outfile
+					gsub("/?[^/]*/?$", "", outdir)
+					system(sprintf("mkdir -p %q", outdir))
+					print "ref: refs/remotes/origin/" hname > outfile
+					close(outfile)
+				}
 			}
+		}
+		/^hashfmt /{
+			print $2 > "/env/hashfmt"
 		}
 		END{
 			if(headref != ""){
-				remote = headref;
-				refdir = headref;
-				gsub("/?[^/]*/?$", "", refdir)
-				gsub("^refs/remotes/origin", "refs/heads", headref)
-				system("mkdir -p `{basename -d .git/"headref"}");
-				system("cp .git/" remote " .git/" headref)
-				print "ref: " headref > ".git/HEAD"
+				if(mirror){
+					gsub("^refs/remotes/origin", "refs/heads", headref)
+					print "ref: " headref > ".git/HEAD"
+				}else{
+					remote = headref;
+					refdir = headref;
+					gsub("/?[^/]*/?$", "", refdir)
+					gsub("^refs/remotes/origin", "refs/heads", headref)
+					system("mkdir -p `{basename -d .git/"headref"}");
+					system("cp .git/" remote " .git/" headref)
+					print "ref: " headref > ".git/HEAD"
+				}
 			}else if(headhash != ""){
 				print "warning: detached head "headhash > "/fd/2"
 				print headhash > ".git/HEAD"
 			}
 		}
 	'} |[3] tr '\x0d' '\x0a' >[1=2] || die 'could not clone repository'
+
+	hashfmt=`{cat /env/hashfmt}
+	>>.git/config {
+		echo '[remote "origin"]'
+		echo '	url='$remote
+		if(! ~ $#hashfmt 0){
+			echo '[extensions]'
+			echo '	objectformat = '$hashfmt
+		}
+	}
+
+	if(~ $#mirror 1){
+		>.git/INDEX9
+		exit ''
+	}
 
 	tree=.git/fs/HEAD/tree
 	lbranch=`{git/branch}

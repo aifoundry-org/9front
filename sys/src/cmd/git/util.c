@@ -9,6 +9,9 @@ Hash	Zhash;
 int	chattygit;
 int	interactive = 1;
 int	gitdirmode = -1;
+char*	hashfmt = "sha1";
+int	hashsz = 20;
+DigestState*	(*hashfn)(uchar*, ulong, uchar*, DigestState*) = sha1;
 
 enum {
 	Seed		= 2928213749ULL
@@ -82,7 +85,7 @@ entcmp(void *pa, void *pb)
 int
 hasheq(Hash *a, Hash *b)
 {
-	return memcmp(a->h, b->h, sizeof(a->h)) == 0;
+	return memcmp(a->h, b->h, hashsz) == 0;
 }
 
 int
@@ -168,17 +171,17 @@ int
 Hfmt(Fmt *fmt)
 {
 	Hash h;
-	int i, n, l;
-	char c0, c1;
+	int i, l, n, nhex;
 
-	l = 0;
 	h = va_arg(fmt->args, Hash);
-	for(i = 0; i < sizeof h.h; i++){
-		n = (h.h[i] >> 4) & 0xf;
-		c0 = (n >= 10) ? n-10 + 'a' : n + '0';
-		n = h.h[i] & 0xf;
-		c1 = (n >= 10) ? n-10 + 'a' : n + '0';
-		l += fmtprint(fmt, "%c%c", c0, c1);
+	nhex = hashsz*2;
+	if(fmt->flags & FmtPrec)
+		if(fmt->prec < nhex)
+			nhex = fmt->prec;
+	l = 0;
+	for(i = 0; i < nhex; i++){
+		n = (h.h[i/2] >> (i & 1 ? 0 : 4)) & 0xf;
+		l += fmtprint(fmt, "%c", n >= 10 ? n - 10 + 'a' : n + '0');
 	}
 	return l;
 }
@@ -266,10 +269,50 @@ findrepo(char *buf, int nbuf, int *nrel)
 	sysfatal("not a git repository");
 }
 
+/* wtf git, why isn't this in the packfile */
+static void
+gethash(char *repo, char *hash, int len)
+{
+	char *p,  *e, *ln, conf[512];
+	Biobuf *f;
+	int found;
+
+	found = 0;
+	snprint(conf, sizeof(conf),  "%s/config", repo);
+	snprint(hash, len, "sha1");
+	if((f = Bopen(conf, OREAD)) == nil)
+		return;
+	while((ln = Brdstr(f, '\n', 1)) != nil){
+		p = strip(ln);
+		if(*p == '#')
+			goto Next;
+		if(*p == '['){
+			if((e = strchr(p, ']')) != nil){
+				p = strip(p+1);
+				*e = 0;
+			}
+			found = strncmp(p, "extensions", strlen("extensions")) == 0;
+			goto Next;
+		}
+		if(!found)
+			goto Next;
+		if(strncmp(p, "objectformat", strlen("objectformat")) == 0){
+			if((p = strchr(p, '=')) == nil)
+				goto Next;
+			p = strip(p+1);
+			snprint(hash, len, "%s", p);
+		}
+Next:
+		free(ln);
+	}
+	Bterm(f);
+}
+
 void
 gitinit(char *root, int nroot, int *nrel)
 {
 	char repo[512] = ".git";
+	char hash[16];
 	Dir *d;
 
 	fmtinstall('H', Hfmt);
@@ -286,6 +329,18 @@ gitinit(char *root, int nroot, int *nrel)
 	}
 	if((d = dirstat(repo)) == nil)
 		sysfatal("stat %s: %r", repo);
+	gethash(repo, hash, sizeof(hash));
+	if(strcmp(hash, "sha1") == 0){
+		hashfmt = "sha1";
+		hashsz = SHA1dlen;
+		hashfn = sha1;
+	}else if(strcmp(hash, "sha256") == 0){
+		hashfmt = "sha256";
+		hashsz = SHA2_256dlen;
+		hashfn = sha2_256;
+	}else{
+		sysfatal("unknown hash %s", hash);
+	}
 	gitdirmode = d->mode & 0777;
 	free(d);
 }
@@ -295,7 +350,7 @@ hparse(Hash *h, char *b)
 {
 	int i, c0, c1;
 
-	for(i = 0; i < nelem(h->h); i++){
+	for(i = 0; i < hashsz; i++){
 		if((c0 = charval(b[2*i+0])) == -1)
 			return -1;
 		if((c1 = charval(b[2*i+1])) == -1)
