@@ -926,6 +926,10 @@ http(char *m, Url *u, Key *shdr, Buq *qbody, Buq *qpost, Buq *qerror)
 			Autherror:
 				h->cancel = 1;
 				rerrstr(buf, sizeof(buf));
+				/* the challenge and error page stay readable */
+				busethdrs(qerror, u, rhdr);
+				rhdr = nil;
+				u = nil;
 				buclose(qbody, buf);
 				buclose(qpost, buf);
 				break;
