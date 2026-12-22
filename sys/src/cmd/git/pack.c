@@ -837,9 +837,12 @@ nextline(char **str, int *nstr)
 {
 	char *s;
 
-	if((s = strchr(*str, '\n')) != nil){
+	if((s = memchr(*str, '\n', *nstr)) != nil){
 		*nstr -= s - *str + 1;
 		*str = s + 1;
+	}else{
+		*str += *nstr;
+		*nstr = 0;
 	}
 }
 
@@ -852,19 +855,23 @@ parseauthor(char **str, int *nstr, char **name, vlong *time)
 	char *p;
 	int n, nm;
 
-	if((p = strchr(*str, '\n')) == nil)
-		sysfatal("malformed author line");
+	if((p = memchr(*str, '\n', *nstr)) == nil)
+		p = *str + *nstr;
 	n = p - *str;
 	if(n >= sizeof(buf))
-		sysfatal("overlong author line");
+		n = sizeof(buf) - 1;
 	memset(m, 0, sizeof(m));
 	memcpy(buf, *str, n);
 	buf[n] = 0;
+	*nstr -= p - *str;
 	*str = p;
-	*nstr -= n;
-	
-	if(!regexec(authorpat, buf, m, nelem(m)))
-		sysfatal("invalid author line %s", buf);
+
+	/* keep what cannot be parsed as the name */
+	if(!regexec(authorpat, buf, m, nelem(m))){
+		*name = estrdup(strip(buf));
+		*time = 0;
+		return 0;
+	}
 	nm = m[1].ep - m[1].sp;
 	*name = emalloc(nm + 1);
 	memcpy(*name, m[1].sp, nm);
@@ -886,7 +893,7 @@ parseauthor(char **str, int *nstr, char **name, vlong *time)
 static void
 parsecommit(Object *o)
 {
-	char *p, *t, buf[512];
+	char *p, buf[512];
 	int np;
 
 	p = o->data;
@@ -912,16 +919,11 @@ parsecommit(Object *o)
 			parseauthor(&p, &np, &o->commit->author, &o->commit->mtime);
 		}else if(strcmp(buf, "committer") == 0){
 			parseauthor(&p, &np, &o->commit->committer, &o->commit->ctime);
-		}else if(strcmp(buf, "gpgsig") == 0){
-			/* just drop it */
-			if((t = strstr(p, "-----END PGP SIGNATURE-----")) == nil)
-			if((t = strstr(p, "-----END SSH SIGNATURE-----")) == nil)
-			if((t = strstr(p, "-----END SIGNED MESSAGE-----")) == nil)
-				sysfatal("malformed gpg signature");
-			np -= t - p;
-			p = t;
 		}
 		nextline(&p, &np);
+		/* drop the continuation lines of gpgsig, mergetag and the like */
+		while(np > 0 && *p == ' ')
+			nextline(&p, &np);
 	}
 	while (np && isspace(*p)) {
 		p++;
@@ -968,8 +970,11 @@ parsetree(Object *o)
 		}
 		t = &ent[nent++];
 		m = strtol(p, &p, 8);
-		if(*p != ' ')
-			sysfatal("malformed tree %H: *p=(%d) %c", o->hash, *p, *p);
+		if(*p != ' '){
+			fprint(2, "malformed tree %H\n", o->hash);
+			nent--;
+			break;
+		}
 		p++;
 		/*
 		 * only the stored permissions for the user
@@ -994,14 +999,18 @@ parsetree(Object *o)
 		}
 		if(m & 0040000) /* dir */
 			t->mode |= DMDIR;
-		if(!validname(p))
-			sysfatal("invalid entry: %r");
 		t->name = p;
 		p = memchr(p, 0, ep - p);
-		if(p == nil || *p++ != 0 ||  ep - p < sizeof(t->h.h))
-			sysfatal("malformed tree %H, remaining %d (%s)", o->hash, (int)(ep - p), p);
+		if(p == nil || *p++ != 0 ||  ep - p < sizeof(t->h.h)){
+			fprint(2, "malformed tree %H\n", o->hash);
+			nent--;
+			break;
+		}
 		memcpy(t->h.h, p, sizeof(t->h.h));
 		p += sizeof(t->h.h);
+		/* names that cannot be served are left out */
+		if(!validname(t->name))
+			nent--;
 	}
 	o->tree->ent = ent;
 	o->tree->nent = nent;
