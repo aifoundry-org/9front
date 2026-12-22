@@ -1,0 +1,60 @@
+#!/bin/rc
+
+. ./lazyutil.rc
+
+m=$lz/mnt/a
+
+echo @@ lazy basics @@
+mkrepo a
+commit a one a hello d/b world d/e/c deep d/e/x x
+commit a two a hello2
+R a tag -a -m tagmsg v1 'HEAD^'
+R a branch side 'HEAD^'
+R a checkout -q -b other
+commit a other o other
+R a checkout -q main
+mnt a
+check 'refs mirrored' eq 'main other side' `{ls $m/branch/heads | sed 's,.*/,,'}
+check 'one fetch at start' eq 1 `{fetches a}
+check 'commits and trees of the refs' cached a 'other^{tree}'
+check 'commit message' same $m/HEAD/msg echo two
+test -d $m/HEAD/tree/d/e
+check 'walking trees needs no fetch' eq 1 `{fetches a}
+check 'with its trees' cached a HEAD:d/e
+check 'without its files' no cached a HEAD:a
+ls -l $m/HEAD/tree >/dev/null
+check 'one fetch for a directory' eq 2 `{fetches a}
+check 'its files are cached' cached a HEAD:a
+check 'others are not' no cached a HEAD:d/b
+check 'file content' same $m/HEAD/tree/a echo hello2
+check 'tree as git has it' sametree a HEAD
+check 'annotated tag followed' sametree a v1
+check 'tag message' same $m/branch/tags/v1/msg echo one
+check 'parent' eq `{R a rev-parse 'HEAD^'} `{cat $m/HEAD/parent}
+check 'parent fetched on demand' same $m/object/`{R a rev-parse 'HEAD^'}^/msg echo one
+check 'cache passes fsck' G -C $lz/cache/a fsck --no-progress
+check 'git reads the cache' eq 'two one' `{G -C $lz/cache/a log --format'=%s' main}
+umnt a
+
+echo @@ offline restart @@
+mv $lz/srv/a $lz/srv/a.gone
+mnt a
+check 'cached refs' eq 'main other side' `{ls $m/branch/heads | sed 's,.*/,,'}
+check 'cached files without the server' same $m/HEAD/tree/d/e/c echo deep
+check 'missing file is an error' no cat $m/branch/heads/other/tree/o
+check 'error shown in ctl' nonempty `{ctl a error}
+umnt a
+mv $lz/srv/a.gone $lz/srv/a
+
+echo @@ remote changes @@
+mnt a
+commit a three a hello3 n new
+R a branch -D side >/dev/null
+check 'old refs before fetch' same $m/HEAD/msg echo two
+echo fetch >$m/ctl
+check 'new head after fetch' same $m/HEAD/msg echo three
+check 'deleted branch gone' eq 'main other' `{ls $m/branch/heads | sed 's,.*/,,'}
+check 'new tree' sametree a HEAD
+umnt a
+
+finish
