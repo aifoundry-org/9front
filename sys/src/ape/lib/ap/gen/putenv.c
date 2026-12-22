@@ -14,7 +14,7 @@ putenv(const char *str)
 				environ[n] = (char*)str;
 				return 0;
 			}
-	e = realloc(environ, (n+1) * sizeof(char*));
+	e = realloc(environ, (n+2) * sizeof(char*));
 	if(e == 0)
 		return -1;
 	environ = e;
