@@ -606,8 +606,12 @@ http(char *m, Url *u, Key *shdr, Buq *qbody, Buq *qpost, Buq *qerror)
 	badauth = 0;
 	for(try = 0; try < 12; try++){
 		strcpy(status, "0 No status");
-		if(u == nil || (strcmp(u->scheme, "http") && strcmp(u->scheme, "https"))){
+		if(u == nil){
 			werrstr("bad url scheme");
+			break;
+		}
+		if(strcmp(u->scheme, "http") && strcmp(u->scheme, "https")){
+			werrstr("bad url scheme: %s", u->scheme);
 			break;
 		}
 
