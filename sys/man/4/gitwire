@@ -1,0 +1,164 @@
+.TH GITWIRE 4
+.SH NAME
+gitwire \- git transports as smart http
+.SH SYNOPSIS
+.B gitwire
+[
+.B -Dd
+] [
+.B -m
+.I mtpt
+] [
+.B -s
+.I service
+] [
+.B -w
+.I webmtpt
+] [
+.B -S
+.I ssh
+]
+.SH DESCRIPTION
+.I Gitwire
+lets a git client speak to a repository over any of git's
+network transports as if it spoke Git's smart http protocol
+.RI ( gitprotocol-http (5)
+in Git's documentation)
+to
+.IR webfs (4).
+It mounts itself at
+.I mtpt
+(default
+.BR /mnt/gitwire )
+and, if
+.I service
+is given, posts itself in
+.BR /srv/\fIservice .
+The
+.B -d
+flag prints the commands run to reach repositories on standard error;
+.B -D
+prints 9P traffic.
+.PP
+The files are those of
+.IR webfs (4):
+opening
+.B clone
+yields the
+.B ctl
+file of a new connection directory
+.BI / n
+holding
+.BR body ,
+.BR postbody ,
+.BR errorbody ,
+.BR contenttype ,
+.BR parsed/url ,
+.BR wwwauthenticate ,
+and
+.BR retryafter .
+The
+.B ctl
+messages
+.BR url ,
+.BR useragent ,
+.BR request ,
+and
+.B headers
+are as in
+.IR webfs (4);
+in addition
+.BI ssh " path
+names a program to run instead of
+.IR ssh ,
+.BI sshcommand " command
+a command for
+.B /bin/ape/sh
+to run with the same arguments,
+.BI virtualhost " host
+the host to name in a request of the git protocol, and
+.BI servpath " program
+the program to ask for in place of
+.B git-upload-pack
+or
+.BR git-receive-pack .
+.PP
+A request for an
+.B http
+or
+.B https
+url is passed to the
+.I webfs
+mounted at
+.I webmtpt
+(default
+.BR /mnt/web ).
+Other urls name a repository reached by
+.IR ssh (1)
+.RB ( ssh:// \fIuser\fP@\fIhost\fP: \fIport\fP/ \fIpath\fP
+or
+.IB user @ host : path\fR)
+or by git's own protocol
+.RB ( git:// \fIhost\fP: \fIport\fP/ \fIpath\fP).
+For these
+.I gitwire
+answers the two requests of smart http itself.
+Reading
+.B body
+after setting the url to
+.IB repo /info/refs?service= service
+(where
+.I service
+is
+.B git-upload-pack
+or
+.BR git-receive-pack )
+starts the service and returns its advertisement.
+Writing a request to
+.B postbody
+of a url
+.IB repo / service
+and then reading
+.B body
+sends the request and returns the response.
+A header
+.B Git-Protocol: version=2
+selects version 2 of the protocol, passed to the server in
+.B GIT_PROTOCOL
+for
+.I ssh
+.RB ( "ssh -e GIT_PROTOCOL" )
+and in the request of the git protocol.
+.PP
+Version 2 is stateless, so the connection that answered one request
+is kept for some seconds to answer the next;
+pushing ends its connection.
+A fetch in version 0 or 1 is made stateless as smart http makes it:
+each request holds the whole negotiation so far and goes to a new
+connection.
+If a server fails,
+.B errorbody
+holds the last line it wrote to its standard error.
+.SH EXAMPLES
+Clone over
+.I ssh
+with the
+Git of
+.BR /bin/git-scm ,
+which sends ssh and git urls through
+.I gitwire
+when
+.B transport.gitwire
+is set:
+.IP
+.EX
+gitwire
+git -c transport.gitwire=true clone ssh://glenda@example.com/repo.git
+.EE
+.SH SOURCE
+.B /sys/src/cmd/gitwire
+.SH SEE ALSO
+.IR webfs (4),
+.IR ssh (1)
+.SH BUGS
+A version 0 or 1 fetch reconnects for every round of negotiation.
