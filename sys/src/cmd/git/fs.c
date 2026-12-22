@@ -279,8 +279,19 @@ gtreegen(int i, Dir *d, void *p)
 	if(e->tree->ent[i].ismod)
 		o = emptydir();
 	else if((o = lazyobject(e->tree->ent[i].h, enttype(&e->tree->ent[i]))) == nil){
-		fprint(2, "git/fs: object %H: %r\n", e->tree->ent[i].h);
-		return -1;
+		/* list what cannot be read, empty */
+		d->qid.vers = 0;
+		d->qid.type = enttype(&e->tree->ent[i]) == GTree ? QTDIR : 0;
+		d->qid.path = qpath(c, i, -1-i, aux->qdir);
+		d->mode = m;
+		d->atime = c->mtime;
+		d->mtime = c->mtime;
+		d->uid = estrdup9p(username);
+		d->gid = estrdup9p(groupname);
+		d->muid = estrdup9p(username);
+		d->name = estrdup9p(e->tree->ent[i].name);
+		d->length = 0;
+		return 0;
 	}
 	if(e->tree->ent[i].islink)
 		if((l = walklink(aux, o->data, o->size, 0, &m)) != nil)
@@ -403,9 +414,12 @@ objread(Req *r, Gitaux *aux)
 		readbuf(r, o->data, o->size);
 		break;
 	case GTree:
-		/* fetch the missing files of a directory at once */
-		if(r->ifcall.offset == 0 && lazytree(o, 0) == -1)
-			return objerr();
+		/*
+		 * Fetch the missing files of a directory at once;
+		 * if that fails, gtreegen asks for them one by one.
+		 */
+		if(r->ifcall.offset == 0)
+			lazytree(o, 0);
 		dirread9p(r, gtreegen, aux);
 		break;
 	case GCommit:
@@ -670,9 +684,14 @@ gitwalk1(Fid *fid, char *name, Qid *q)
 		d = dirstat(path);
 		if(d && d->qid.type == QTDIR)
 			q->path = qpath(o, Qbranch, branchid(aux, path), Qbranch);
-		else if(d && (c->obj = readref(path)) != nil)
-			q->path = qpath(o, Qbranch, c->obj->id, Qcommit);
-		else
+		else if(d && (c->obj = readref(path)) != nil){
+			/* a tag may name a blob */
+			if(c->obj->type == GBlob){
+				q->type = 0;
+				q->path = qpath(o, Qbranch, c->obj->id, Qobject);
+			}else
+				q->path = qpath(o, Qbranch, c->obj->id, Qcommit);
+		}else
 			e = Eexist;
 		if(d != nil)
 			c->mode = d->mode & ~0222;
@@ -682,7 +701,7 @@ gitwalk1(Fid *fid, char *name, Qid *q)
 		if(c->obj){
 			e = objwalk1(q, o->obj, o, c, name, Qobject, aux);
 		}else{
-			if(hparse(&h, name) == -1)
+			if(strlen(name) != 2*sizeof(h.h) || hparse(&h, name) == -1)
 				return Ebadobj;
 			if((c->obj = lazyobject(h, 0)) == nil)
 				return objerr();
