@@ -107,9 +107,9 @@ peel(Object *o)
 {
 	char *p, *e;
 	Hash h;
-	int i;
 
-	for(i = 0; o != nil && o->type == GTag && i < 16; i++){
+	/* tags cannot loop, as each names the hash of the next */
+	while(o != nil && o->type == GTag){
 		p = o->data;
 		e = o->data + o->size;
 		if(e - p < 47 || strncmp(p, "object ", 7) != 0)
@@ -355,6 +355,10 @@ gcommitgen(int i, Dir *d, void *p)
 		d->name = estrdup9p("author");
 		d->qid.path = qpath(c, i, o->id, Qauthor);
 		break;
+	case 5:
+		d->name = estrdup9p("committer");
+		d->qid.path = qpath(c, i, o->id, Qcommitter);
+		break;
 	default:
 		free(d->uid);
 		free(d->gid);
@@ -480,43 +484,89 @@ gitattach(Req *r)
 static Object*
 walklink(Gitaux *aux, char *link, int nlink, int ndotdot, int *mode)
 {
-	char *p, *e, *path;
-	Object *o, *n;
-	int i;
+	char *path, *p, *e, *t;
+	Object *o, **dir;
+	Dirent *d;
+	int i, n, ndir, nlinks;
 
-	/* room for the "." of an empty link */
-	path = emalloc(nlink + 2);
+	/* the trees the link is under, innermost last */
+	ndir = 0;
+	for(i = ndotdot; i < aux->ncrumb && crumb(aux, i)->obj->type == GTree; i++)
+		ndir++;
+	if(ndir == 0)
+		return nil;
+	dir = emalloc(ndir * sizeof(Object*));
+	for(i = 0; i < ndir; i++)
+		dir[ndir-1-i] = crumb(aux, ndotdot+i)->obj;
+	n = ndir;
+
+	/*
+	 * As git does, each link on the way is
+	 * followed in turn; what leaves the tree,
+	 * or goes on for too long, is no file.
+	 */
+	path = emalloc(nlink + 1);
 	memcpy(path, link, nlink);
-	cleanname(path);
-
-	o = crumb(aux, ndotdot)->obj;
-	assert(o->type == GTree);
-	for(p = path; *p; p = e){
-		n = nil;
+	nlinks = 0;
+	p = path;
+	while(1){
+		o = nil;
+		while(*p == '/')
+			p++;
+		if(*p == 0){
+			o = dir[n-1];
+			break;
+		}
 		e = p + strcspn(p, "/");
 		if(*e == '/')
-			*e++ = '\0';
-		/*
-		 * cleanname guarantees these show up at the start of the name,
-		 * which allows trimming them from the end of the trail of crumbs
-		 * instead of needing to keep track of full parentage.
-		 */
-		if(strcmp(p, "..") == 0){
-			if(++ndotdot < aux->ncrumb)
-				n = crumb(aux, ndotdot)->obj;
+			*e++ = 0;
+		if(strcmp(p, ".") == 0){
+			p = e;
+			continue;
 		}
-		else if(o->type == GTree)
-			for(i = 0; i < o->tree->nent; i++)
-				if(strcmp(o->tree->ent[i].name, p) == 0){
-					*mode = o->tree->ent[i].mode;
-					n = lazyobject(o->tree->ent[i].h, enttype(&o->tree->ent[i]));
-					break;
-				}
-		o = n;
-		if(o == nil)
+		if(strcmp(p, "..") == 0){
+			if(--n == 0)
+				break;
+			p = e;
+			continue;
+		}
+		if(dir[n-1]->type != GTree)
 			break;
+		d = nil;
+		for(i = 0; i < dir[n-1]->tree->nent; i++)
+			if(strcmp(dir[n-1]->tree->ent[i].name, p) == 0){
+				d = &dir[n-1]->tree->ent[i];
+				break;
+			}
+		if(d == nil || d->ismod)
+			break;
+		if((o = lazyobject(d->h, enttype(d))) == nil)
+			break;
+		if(d->islink){
+			if(++nlinks > 40 || o->size == 0 || o->data[0] == '/'){
+				o = nil;
+				break;
+			}
+			t = emalloc(o->size + 1 + strlen(e) + 1);
+			memcpy(t, o->data, o->size);
+			t[o->size] = '/';
+			strcpy(t + o->size + 1, e);
+			free(path);
+			path = p = t;
+			continue;
+		}
+		*mode = d->mode;
+		dir = erealloc(dir, (n+1) * sizeof(Object*));
+		dir[n++] = o;
+		if(*e != 0 && o->type != GTree){
+			o = nil;
+			break;
+		}
+		p = e;
 	}
 	free(path);
+	free(dir);
+	/* a link to where it is cannot be walked */
 	for(i = 0; o != nil && i < aux->ncrumb; i++)
 		if(crumb(aux, i)->obj == o)
 			return nil;
@@ -566,7 +616,7 @@ objwalk1(Qid *q, Object *o, Crumb *p, Crumb *c, char *name, vlong qdir, Gitaux *
 		break;
 	case  GCommit:
 		q->type = 0;
-		c->mtime = o->commit->mtime;
+		c->mtime = o->commit->ctime;
 		c->mode = 0644;
 		assert(qdir == Qcommit || qdir == Qobject || qdir == Qtree || qdir == Qhead || qdir == Qcommitter);
 		if(strcmp(name, "msg") == 0)

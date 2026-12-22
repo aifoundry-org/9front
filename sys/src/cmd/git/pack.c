@@ -948,7 +948,7 @@ validname(char *s)
 static void
 parsetree(Object *o)
 {
-	int m, a, entsz, nent;
+	int m, entsz, nent;
 	Dirent *t, *ent;
 	char *p, *ep;
 
@@ -982,10 +982,9 @@ parsetree(Object *o)
 		t->mode = gitdirmode;
 		t->ismod = 0;
 		t->islink = 0;
-		if(m & 0777){
-			a = (m & 0777)>>6;
-			t->mode &= ((a<<6)|(a<<3)|a);
-		}
+		/* as git does, a file is executable or not */
+		if((m & 0040000) == 0 && (m & 0100) == 0)
+			t->mode &= 0666;
 		if(m == 0160000){ /* module */
 			t->mode |= DMDIR;
 			t->ismod = 1;
