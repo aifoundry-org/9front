@@ -39,6 +39,12 @@ struct lex_state {
 #define ls_sbquote ls_info.u_sbquote
 	    } u_sbquote;
 
+	    /* ${...} */
+	    struct sbrace_info {
+		    int indquotes;	/* true if in double quotes: "${...}" */
+#define ls_sbrace ls_info.u_sbrace
+	    } u_sbrace;
+
 	    Lex_state *base;		/* used to point to next state block */
 	} ls_info;
 };
@@ -336,8 +342,14 @@ yylex(int cf)
 						ungetsc(c);
 						PUSH_STATE(STBRACE);
 					} else {
+						int indq;
+
+						indq = state == SDQUOTE ||
+						    (state == SBRACE &&
+						    statep->ls_sbrace.indquotes);
 						ungetsc(c);
 						PUSH_STATE(SBRACE);
+						statep->ls_sbrace.indquotes = indq;
 					}
 				} else if (ctype(c, C_ALPHA)) {
 					*wp++ = OSUBST;
@@ -527,7 +539,10 @@ yylex(int cf)
 				POP_STATE();
 				*wp++ = CSUBST;
 				*wp++ = /*{*/ '}';
-			} else
+			} else if (c == '\'' && statep->ls_sbrace.indquotes)
+				/* "${v:+'w'}" keeps the quotes */
+				*wp++ = CHAR, *wp++ = c;
+			else
 				goto Sbase1;
 			break;
 
