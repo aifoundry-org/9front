@@ -577,17 +577,20 @@ objwalk1(Qid *q, Object *o, Crumb *p, Crumb *c, char *name, vlong qdir, Gitaux *
 static Object *
 readref(char *pathstr)
 {
-	char buf[128], path[128], *p, *e;
+	char buf[Pathmax], path[Pathmax], *p, *e;
 	Hash h;
-	int n, f;
+	int n, f, depth;
 
 	snprint(path, sizeof(path), "%s", pathstr);
-	while(1){
+	for(depth = 0;; depth++){
+		if(depth == 10)
+			return nil;
 		if((f = open(path, OREAD)) == -1)
 			return nil;
-		if((n = readn(f, buf, sizeof(buf) - 1)) == -1)
-			return nil;
+		n = readn(f, buf, sizeof(buf) - 1);
 		close(f);
+		if(n == -1)
+			return nil;
 		buf[n] = 0;
 		if(strncmp(buf, "ref:", 4) !=  0)
 			break;
@@ -609,7 +612,7 @@ readref(char *pathstr)
 static char*
 gitwalk1(Fid *fid, char *name, Qid *q)
 {
-	char path[128];
+	char path[Pathmax];
 	Gitaux *aux;
 	Crumb *c, *o;
 	char *e;
@@ -658,10 +661,11 @@ gitwalk1(Fid *fid, char *name, Qid *q)
 		}
 		break;
 	case Qbranch:
-		if(strcmp(aux->refpath, ".git/refs/heads") == 0 && strcmp(name, "HEAD") == 0)
+		snprint(path, sizeof(path), "%s/%s", aux->refpath, name);
+		/* heads/HEAD is HEAD, unless there is a branch so named */
+		if(strcmp(aux->refpath, ".git/refs/heads") == 0 && strcmp(name, "HEAD") == 0
+		&& access(path, AEXIST) == -1)
 			snprint(path, sizeof(path), ".git/HEAD");
-		else
-			snprint(path, sizeof(path), "%s/%s", aux->refpath, name);
 		q->type = QTDIR;
 		d = dirstat(path);
 		if(d && d->qid.type == QTDIR)
