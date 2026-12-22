@@ -6,6 +6,9 @@ ssh \- secure shell remote login client
 [
 .B -drRX
 ] [
+.B -e
+.I name
+] [
 .B -t
 .I thumbfile
 ] [
@@ -91,6 +94,13 @@ which the client relays on standard input and output.
 For handling multiple connections transparently to
 programs, see
 .IR sshnet (4).
+.PP
+Each
+.B -e
+option passes the environment variable
+.I name
+to the remote command, if it is set;
+servers usually accept only a few names.
 .PP
 The
 .B -d
