@@ -320,8 +320,10 @@ hline(Hconn *h, char *data, int len, int cont)
 					if(y >= e || *y == 0)
 						break;
 					if(y > x+1){
-						if(x > h->buf && x[-1] == '\r')
+						/* a folded line goes on after a space */
+						while(x > h->buf && strchr("\r \t", x[-1]) != nil)
 							x--;
+						*x++ = ' ';
 						memmove(x, y, e - y);
 						h->len -= y - x;
 						continue;
@@ -498,9 +500,17 @@ authenticate(Url *u, Url *ru, char *method, char *s)
 int
 hauthenticate(Url *u, Url *ru, char *method, char *key, Key *hdr)
 {
-	for(hdr = getkey(hdr, key); hdr != nil; hdr = getkey(hdr->next, key))
-		if(authenticate(u, ru, method, hdr->val) == 0)
+	char *s;
+	int r;
+
+	/* authenticate parses the challenge in place; the header is kept */
+	for(hdr = getkey(hdr, key); hdr != nil; hdr = getkey(hdr->next, key)){
+		s = estrdup(hdr->val);
+		r = authenticate(u, ru, method, s);
+		free(s);
+		if(r == 0)
 			return 0;
+	}
 	return -1;
 }
 

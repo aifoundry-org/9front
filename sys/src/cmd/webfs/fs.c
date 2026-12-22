@@ -326,17 +326,32 @@ fswalk1(Fid *fid, char *name, Qid *qid)
 				}
 			}
 			if(i == Qheader && f->client){
-				char buf[128];
-				Key *k;
+				char buf[128], *v, *s;
+				Key *k, *h;
 
+				/*
+				 * A repeated header gives all its values, a line each,
+				 * in the order received: the list is newest first.
+				 */
+				h = nil;
+				v = nil;
 				for(k = clienthdrs(f->client); k; k = k->next){
 					nstrcpy(buf, k->key, sizeof(buf));
-					if(strcmp(name, fshdrname(buf)) == 0)
-						break;
+					if(strcmp(name, fshdrname(buf)) != 0)
+						continue;
+					h = k;
+					if(v == nil)
+						v = estrdup(k->val);
+					else {
+						s = smprint("%s\n%s", k->val, v);
+						free(v);
+						v = s;
+					}
 				}
-				if(k != nil){
+				if(h != nil){
 					/* need to copy as key is owned by qbody wich might go away */
-					f->key = addkey(0, k->key, k->val);
+					f->key = addkey(0, h->key, v);
+					free(v);
 					break;
 				}
 			}
