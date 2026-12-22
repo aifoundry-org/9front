@@ -1,0 +1,215 @@
+#!/bin/rc
+# git/fs -r: path names (scenarios D035-D040, from git-scm
+# t6xxx-t9xxx)
+
+. ./lazyutil.rc
+
+nl='
+'
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# bin word...: the bytes; words '#n' are the byte n
+fn bin {
+	awk 'BEGIN { for(i = 1; i < ARGC; i++) if(ARGV[i] ~ /^#[0-9]+$/) printf "%c", substr(ARGV[i], 2)+0; else printf "%s", ARGV[i] }' $* | tcs -f utf -t latin1
+}
+
+# addfile name path: adds a blob holding path at path, in the index
+fn addfile {
+	_h=`{echo $2 | R $1 hash-object -w --stdin}
+	R $1 -c core.protectNTFS'=false' update-index --add --cacheinfo 100644 $_h $2
+}
+
+# names file word...: the words, one per line, sorted
+fn names {
+	_n=$1
+	shift
+	rm -f $_n
+	for(_x in $*)
+		echo $_x >>$_n
+	sort $_n >$_n.s
+	mv $_n.s $_n
+}
+
+# D035
+echo @@ tree order: b. b/ ba @@
+mkrepo d35
+{
+	for(d in 'some data' 'other data'){
+		echo commit refs/heads/main
+		echo 'committer C O Mitter <committer@example.com> 1112911993 -0700'
+		echo 'data <<EOF'
+		echo $d
+		echo EOF
+		for(p in b. b/other ba a a.b a-b a0 c/x){
+			echo M 644 inline $p
+			echo 'data <<EOF'
+			echo $d
+			echo EOF
+		}
+		echo
+	}
+} >$lz/stream
+R d35 fast-import --quiet <$lz/stream
+mnt d35
+m=$lz/mnt/d35
+check 'D035 names once' eq 'a a-b a.b a0 b b. ba c' `{ls -p $m/HEAD/tree}
+check 'D035 b is a dir' eq other `{ls -p $m/HEAD/tree/b}
+for(p in b. b/other ba a a.b a-b a0 c/x)
+	check 'D035 '^$p same $m/HEAD/tree/$p echo other data
+c=`{R d35 rev-parse 'HEAD^'}
+for(p in b. b/other ba)
+	check 'D035 parent '^$p same $m/object/$c/tree/$p echo some data
+check 'D035 tree' sametree d35 HEAD
+check 'D035 parent tree' sametree d35 'HEAD^'
+umnt d35
+
+# D036
+echo @@ special characters @@
+mkrepo d36
+n=('f*' 'f[o][o]' '*' '**' '?' '[abc]' 'f**' 'f?z' 'foo*bar' 'hello?world')
+n=($n 'path with "quote"' 'path with \backslash' 'path with space' ' hello world.c ')
+n=($n '-dash' '#hash' '~tilde' 'pattern1+renamed%' 'p;at%ter+n' '^~pattern' '+_+' 'gtk+')
+n=($n 'it''s' '$dollar' '{brace}' 'a=b' '&amp' '|pipe' '<lt>' '(paren)' '`tick`')
+n=($n 'dir with space/ foo' '#{bad dir}/+_+' 'café' '日本')
+for(p in $n)
+	addfile d36 $p
+addfile d36 'path with'^$nl^'newline'
+addfile d36 'tab	name'
+R d36 commit -q -m names
+mnt d36
+m=$lz/mnt/d36/HEAD/tree
+rm -f $lz/want
+for(p in $n)
+	echo $p | sed 's,/.*,,' >>$lz/want
+sort -u $lz/want >$lz/want.u
+ls -pQ $m | sort >$lz/got
+# names with control characters are not shown (gitfs(4) BUGS)
+check 'D036 names' cmp $lz/want.u $lz/got
+for(p in $n)
+	check 'D036 read '^$p same $m/$p echo $p
+check 'D036 newline name hidden' no test -e $m/'path with'^$nl^'newline'
+# (sametree of lazyutil.rc does not quote names: it cannot check this tree)
+check 'D036 alive' eval 'cat '^$lz/mnt/d36/ctl^' >/dev/null'
+umnt d36
+
+# D037
+echo @@ names differing in case @@
+mkrepo d37
+for(d in '' foo/ fOo/ FOO/){
+	if(! ~ $d '')
+		mkdir -p $lz/srv/d37/$d
+	for(f in bar bAr BAR)
+		echo $d^$f >$lz/srv/d37/$d^$f
+}
+commit d37 case
+mnt d37
+m=$lz/mnt/d37/HEAD/tree
+check 'D037 top' eq 'BAR FOO bAr bar fOo foo' `{ls -p $m}
+for(d in foo fOo FOO)
+	check 'D037 '^$d eq 'BAR bAr bar' `{ls -p $m/$d}
+check 'D037 fOo/bAr' same $m/fOo/bAr echo fOo/bAr
+check 'D037 12 files' eq 12 `{du -a $m | awk '{ print $2 }' | grep -c 'bar$|bAr$|BAR$'}
+check 'D037 tree' sametree d37 HEAD
+umnt d37
+
+# D038
+echo @@ names that are not UTF-8 @@
+mkrepo d38
+{
+	echo commit refs/heads/main
+	echo 'committer C O Mitter <committer@example.com> 1112911993 -0700'
+	echo 'data <<EOF'
+	echo bytes
+	echo EOF
+	echo 'M 644 inline "\201\202"'
+	echo 'data <<EOF'
+	echo cp932
+	echo EOF
+	echo 'M 644 inline "a\377b"'
+	echo 'data <<EOF'
+	echo ff
+	echo EOF
+	echo 'M 644 inline ok.txt'
+	echo 'data <<EOF'
+	echo ok
+	echo EOF
+	echo
+} >$lz/stream
+R d38 fast-import --quiet <$lz/stream
+check 'D038 setup: raw names' eq 3 `{R d38 ls-tree --name-only HEAD | wc -l}
+mnt d38
+m=$lz/mnt/d38/HEAD/tree
+check 'D038 ok.txt' same $m/ok.txt echo ok
+check 'D038 three entries' eq 3 `{ls $m | wc -l}
+check 'D038 walk \201\202' same $m/^`{bin '#129' '#130'} echo cp932
+check 'D038 walk a\377b' same $m/^`{bin a '#255' b} echo ff
+check 'D038 alive' same $m/ok.txt echo ok
+umnt d38
+
+# D039
+echo @@ long names @@
+mkrepo d39
+fn xs {
+	awk -v 'n='$1 'BEGIN { s = ""; for(i = 0; i < n; i++) s = s "x"; print s }'
+}
+lens=(1 23 24 25 127 128 129 255 256 1000 4000)
+for(l in $lens){
+	h=`{echo $l | R d39 hash-object -w --stdin}
+	R d39 update-index --add --cacheinfo 100644 $h `{xs $l}
+}
+addfile d39 short
+R d39 commit -q -m long
+mnt d39
+m=$lz/mnt/d39/HEAD/tree
+ls -pQ $m | awk '{ print length($0) }' | sort -n >$lz/got
+check 'D039 listed in full' eq '1 5 23 24 25 127 128 129 255 256 1000 4000' `{cat $lz/got}
+for(l in 1 23 24 25 127 128 129 255)
+	check 'D039 read '^$l same $m/`{xs $l} echo $l
+for(l in 256 1000 4000){
+	check 'D039 read '^$l same $m/`{xs $l} echo $l
+}
+check 'D039 alive' same $m/short echo short
+umnt d39
+
+# D040
+echo @@ deep paths @@
+fn deep {
+	awk -v 'n='$1 'BEGIN { s = ""; for(i = 0; i < n; i++) s = s "a/"; print s "file" }'
+}
+fn deeprepo {
+	mkrepo $1
+	commit $1 base good good
+	{
+		echo commit refs/tags/$2
+		echo 'committer C O Mitter <committer@example.com> 1112911993 -0700'
+		echo 'data <<EOF'
+		echo $2
+		echo EOF
+		echo M 100644 inline `{deep $3}
+		echo 'data <<EOF'
+		echo the file contents
+		echo EOF
+		echo
+	} >$lz/stream
+	R $1 fast-import --quiet <$lz/stream
+}
+deeprepo d40 small 50
+mnt d40
+m=$lz/mnt/d40
+f=`{fetches d40}
+check 'D040 depth 50' same $m/branch/tags/small/tree/`{deep 50} echo the file contents
+check 'D040 one fetch' eq `{plus $f 1} `{fetches d40}
+umnt d40
+# git-scm itself cannot walk this one (core.maxTreeDepth)
+deeprepo d40b big 4100
+mnt d40b >[2]/dev/null
+m=$lz/mnt/d40b
+ls $m/branch/tags/big/tree >/dev/null >[2]/dev/null
+check 'D040 depth 4100: alive' eval 'cat '^$m/ctl^' >/dev/null'
+check 'D040 depth 4100: good main' same $m/HEAD/tree/good echo good
+umnt d40b
+
+finish

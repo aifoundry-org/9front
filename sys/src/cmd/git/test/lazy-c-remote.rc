@@ -1,0 +1,256 @@
+#!/bin/rc
+# git/fs -r: the remote changes, and the cache lives on
+# (scenarios C062-C067 and C083-C087 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+here=`{pwd}
+
+echo @@ remote changes @@
+# C062: the man page has the commits of new tips fetched
+# by the ctl fetch, so reading them needs none
+srv a
+commit a A f a
+m=$lz/mnt/a
+mnt a
+A=`{cat $m/HEAD/hash}
+cd $m/HEAD
+commit a B f b
+R a branch new
+R a tag vnew
+check 'C062 tips stay before a fetch' same $m/HEAD/msg echo A
+check 'C062 ctl fetch, one fetch' delta a 1 ctlfetch a
+check 'C062 new HEAD' delta a 0 same $m/HEAD/msg echo B
+check 'C062 new branch' same $m/branch/heads/new/msg echo B
+check 'C062 new tag' eq vnew `{ls $m/branch/tags | sed 's,.*/,,'}
+check 'C062 directory open before reads the old commit' same msg echo A
+check 'C062 and its tree' same tree/f echo a
+cd $here
+check 'C062 the old commit by hash' same $m/object/$A/msg echo A
+umnt a
+
+# C063
+srv f
+commit f A x x0 y y0
+commit f B x x1 y y1
+B=`{R f rev-parse HEAD}
+m=$lz/mnt/f
+mnt f
+check 'C063 B' same $m/HEAD/msg echo B
+check 'C063 B:x' same $m/HEAD/tree/x echo x1
+R f reset -q --hard HEAD~1
+commit f C x x2
+R f reflog expire --expire'=now' --all
+R f gc -q --prune'=now'
+check 'C063 B is gone on the server' no R f cat-file -e $B
+ctlfetch f
+check 'C063 forced C' same $m/HEAD/msg echo C
+check 'C063 B still cached' same $m/object/$B/msg echo B
+check 'C063 B:x still cached' same $m/object/$B/tree/x echo x1
+check 'C063 B:y never fetched, now an error' no cat $m/object/$B/tree/y
+check 'C063 survives' alive f
+check 'C063 git-scm takes the cache' fsck f --connectivity-only
+check 'C063 every shallow commit is cached' incache f `{shallow f}
+umnt f
+
+# C064
+srv g
+commit g one
+R g branch gone
+R g tag t1
+commit g two
+gone=`{R g rev-parse gone}
+m=$lz/mnt/g
+mnt g
+check 'C064 gone' same $m/branch/heads/gone/msg echo one
+cd $m/branch/heads/gone
+R g branch -q -D gone
+R g tag -d t1 >/dev/null
+ctlfetch g
+check 'C064 deleted branch' eq main `{ls $m/branch/heads | sed 's,.*/,,'}
+check 'C064 deleted tag' isempty $m/branch/tags
+check 'C064 the commit by hash' same $m/object/$gone/msg echo one
+check 'C064 directory open before reads, or errs' orfail msg one
+cd $here
+check 'C064 the cache''s refs' eq refs/heads/main `{G -C $lz/cache/g for-each-ref --format'=%(refname)'}
+umnt g
+
+# C065
+srv t
+commit t A
+commit t B
+commit t C
+m=$lz/mnt/t
+mnt t
+R t tag -a -m S S HEAD~1
+R t tag -a -m T T HEAD
+check 'C065 new tags, one fetch' delta t 1 ctlfetch t
+check 'C065 listed' eq 'S T' `{ls $m/branch/tags | sed 's,.*/,,'}
+check 'C065 T, no fetch' delta t 0 same $m/branch/tags/T/msg echo C
+check 'C065 S' same $m/branch/tags/S/msg echo B
+R t tag -f -a -m moved S HEAD~2 >/dev/null
+ctlfetch t
+check 'C065 moved tag' same $m/branch/tags/S/msg echo A
+umnt t
+
+# C066
+srv h
+commit h m
+R h branch other
+R h checkout -q other
+commit h o
+R h checkout -q main
+m=$lz/mnt/h
+mnt h
+check 'C066 HEAD' same $m/HEAD/msg echo m
+R h symbolic-ref HEAD refs/heads/other
+ctlfetch h
+check 'C066 ctl after the change' eq heads/other `{ctl h branch}
+check 'C066 HEAD after' same $m/HEAD/msg echo o
+umnt h
+
+# C067: the server moves main and prunes its tip between
+# ls-refs and the fetch at the start
+srv r
+commit r one
+commit r two
+m=$lz/mnt/r
+creset
+mkdir -p $lz/canned/1
+echo '/bin/git-scm/git -C /n/lazy/srv/r update-ref refs/heads/main HEAD~1
+/bin/git-scm/git -C /n/lazy/srv/r reflog expire --expire''=now'' --all
+/bin/git-scm/git -C /n/lazy/srv/r gc -q --prune''=now''' >$lz/canned/1/hook.2
+quiet cmnt r
+check 'C067 the tip went away: an error' grep -s '^error ' $m/ctl
+check 'C067 survives' alive r
+ctlfetch r
+check 'C067 a fetch recovers' same $m/HEAD/msg echo one
+umnt r
+
+echo @@ the cache @@
+# C083
+srv c
+commit c one a a b b
+commit c two a a2
+h=`{R c rev-parse HEAD}
+m=$lz/mnt/c
+mnt c
+cat $m/HEAD/tree/a $m/HEAD/tree/b >/dev/null
+umnt c
+mnt c
+check 'C083 restart: only ls-refs' eq 0 `{fetches c}
+check 'C083 cached files' delta c 0 cat $m/HEAD/tree/a $m/object/$h/tree/b
+umnt c
+mv $lz/srv/c $lz/srv/c.gone
+quiet mnt c
+check 'C083 offline: object by hash' same $m/object/$h/tree/a echo a2
+check 'C083 offline: HEAD from the cached refs' same $m/HEAD/msg echo two
+check 'C083 offline: error in ctl' grep -s '^error ' $m/ctl
+umnt c
+mv $lz/srv/c.gone $lz/srv/c
+
+# C084: a tree is taken out of the cache
+srv d
+commit d one sub/f f top t
+m=$lz/mnt/d
+mnt d
+catall $m/HEAD/tree >/dev/null
+umnt d
+sub=`{R d rev-parse HEAD:sub}
+c=$lz/cache/d
+G -C $c cat-file --batch-all-objects --batch-check'=%(objectname)' | grep -v $sub >$lz/objs
+mkdir -p $lz/np
+G -C $c pack-objects -q $lz/np/pack <$lz/objs >$lz/pack.name
+rm -f $c/.git/objects/pack/*
+mv $lz/np/* $c/.git/objects/pack/
+touch $c/.git/objects/pack/pack-`{cat $lz/pack.name}^.promisor
+check 'C084 the tree is gone' no G -C $c cat-file -e $sub
+mnt d
+check 'C084 taken tree read again' same $m/HEAD/tree/sub/f echo f
+check 'C084 by a fetch' atmost 10 `{fetches d}
+check 'C084 tree as git''s' sametree d HEAD
+umnt d
+
+# C085: a byte of the cache's pack is changed
+srv e
+awk 'BEGIN { for(i = 0; i < 4000; i++) print "a line of a compressible file", i }' >$lz/srv/e/f
+commit e one other o
+m=$lz/mnt/e
+mnt e
+cat $m/HEAD/tree/f >/dev/null
+umnt e
+fb=`{R e rev-parse HEAD:f}
+pk=()
+for(i in $lz/cache/e/.git/objects/pack/*.idx){
+	o=`{G show-index <$i | awk '$2 == "'$fb'" {print $1}'}
+	if(! ~ $#o 0){
+		off=$o
+		pk=`{echo $i | sed 's/\.idx$/.pack/'}
+	}
+}
+check 'C085 the blob is in a pack' test -f $pk
+chmod +w $pk
+echo -n XXXX | dd -of $pk -bs 1 -oseek `{echo $off + 40 | hoc} -trunc 0 >[2]/dev/null
+check 'C085 git-scm sees the damage' no quiet nolazy G -C $lz/cache/e cat-file blob $fb
+mnt e
+if(cat $m/HEAD/tree/f >$lz/out >[2]/dev/null)
+	check 'C085 changed object refetched' same $lz/out R e cat-file blob HEAD:f
+if not
+	check 'C085 changed object: error' grep -s '^error ' $m/ctl
+check 'C085 other file fine' same $m/HEAD/tree/other echo o
+check 'C085 survives' alive e
+umnt e
+
+# C086
+srv g2
+commit g2 one a a new n
+m=$lz/mnt/g2
+mnt g2
+cat $m/HEAD/tree/a >/dev/null
+GIT_SSH=$lz/ssh
+GIT_SSH_VARIANT=simple
+check 'C086 git-scm clones the cache' G clone -q --bare --no-local --filter'=blob:none' -u 'git -c uploadpack.allowfilter=true upload-pack' $lz/cache/g2 $lz/c2
+check 'C086 fsck' fsck g2
+check 'C086 gc' G -C $lz/cache/g2 gc -q --prune'=now'
+check 'C086 gc keeps the promisor packs' test -f `{ls $lz/cache/g2/.git/objects/pack/*.promisor | sed 1q}
+check 'C086 cached file after gc' same $m/HEAD/tree/a echo a
+check 'C086 new file after gc' same $m/HEAD/tree/new echo n
+umnt g2
+mnt g2
+check 'C086 after a restart' same $m/HEAD/tree/a echo a
+umnt g2
+GIT_SSH=()
+GIT_SSH_VARIANT=()
+rm -rf $lz/c2
+
+# C087
+srv p
+for(d in 1 2 3 4 5) for(f in 1 2 3 4 5 6 7 8 9 10){
+	mkdir -p $lz/srv/p/d$d
+	echo $d $f >$lz/srv/p/d$d/f$f
+}
+commit p fifty
+m=$lz/mnt/p
+mnt p
+for(d in 1 2 3 4 5){
+	cat $m/HEAD/tree/d$d/f* >$lz/par.$d &
+}
+wait
+{
+	for(d in 1 2 3 4 5) for(f in 1 10 2 3 4 5 6 7 8 9)
+		R p cat-file blob HEAD:d$d/f$f
+} >$lz/par.want
+for(d in 1 2 3 4 5)
+	check 'C087 parallel reads d'^$d same $lz/par.$d sed -n '/^'^$d^' /p' $lz/par.want
+check 'C087 fsck' fsck p
+mkdir -p $lz/mnt/p2
+@{cd $lz/cache/p && git/fs -r ssh://fake$lz/srv/p -m $lz/mnt/p2 -w $lz/wire >[2]/dev/null}
+if(test -f $lz/mnt/p2/ctl){
+	check 'C087 second git/fs on the cache' same $lz/mnt/p2/HEAD/tree/d1/f1 echo 1 1
+	unmount $lz/mnt/p2
+}
+check 'C087 first still fine' same $m/HEAD/tree/d5/f5 echo 5 5
+umnt p
+
+finish

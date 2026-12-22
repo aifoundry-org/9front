@@ -1,0 +1,174 @@
+#!/bin/rc
+# git/fs -r: big objects, server and cache storage (scenarios A017-A022)
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+tt=/usr/glenda/src/git-2.56.1/t/helper/test-tool
+
+# sum file: its sha1
+fn sum {
+	sha1sum $1 | awk '{print $1}'
+}
+
+# gsum name obj: the sha1 of a blob in srv name
+fn gsum {
+	R $1 cat-file blob $2 | sha1sum | awk '{print $1}'
+}
+
+echo @@ A017 large blobs @@
+if(test -x $tt){
+	mkrepo s17
+	R s17 config core.bigfilethreshold 200k
+	$tt genrandom large1 2000000 >$lz/srv/s17/large1
+	$tt genrandom huge 2500000 >$lz/srv/s17/huge
+	$tt genrandom rand 16777216 >$lz/srv/s17/rand
+	echo small >$lz/srv/s17/small
+	R s17 add -A
+	R s17 commit -q -m large
+	R s17 tag -m largefile largefiletag HEAD:large1
+	mntas a17 s17
+	m=$lz/mnt/a17
+	lens $m/HEAD/tree >$lz/got
+	check 'A017 lengths' same $lz/got gitlens s17 HEAD
+	for(f in large1 huge rand)
+		check 'A017 '^$f eq `{gsum s17 HEAD:$f} `{sum $m/HEAD/tree/$f}
+	check 'A017 tag of a blob is a file' test -f $m/branch/tags/largefiletag
+	check 'A017 tag of a blob' eq `{gsum s17 HEAD:large1} `{cat $m/branch/tags/largefiletag | sha1sum | awk '{print $1}'}
+	R s17 cat-file blob HEAD:huge | dd -bs 1 -skip 1000000 -count 10 >$lz/want >[2]/dev/null
+	dd -if $m/HEAD/tree/huge -bs 1 -skip 1000000 -count 10 >$lz/got >[2]/dev/null
+	check 'A017 read at an offset' cmp $lz/got $lz/want
+	check 'A017 alive' same $m/HEAD/tree/small echo small
+	check 'A017 fsck' C a17 fsck --no-progress
+	umnt a17
+	rm -rf $lz/srv/s17 $lz/cache/a17
+}
+if not
+	echo skipped A017: no $tt
+
+echo @@ A018 server with packs, loose objects and bitmaps @@
+mkrepo s18
+for(i in 1 2 3){
+	commit s18 c$i f$i $i d/g g$i
+}
+R s18 repack -q -ad --write-bitmap-index
+for(i in 4 5)
+	commit s18 c$i f$i $i d/g g$i
+R s18 repack -q -d
+for(i in 6 7)
+	commit s18 c$i f$i $i d/g g$i
+mnt s18
+ok18=yes
+for(i in 0 1 2 3 4 5 6){
+	if(! sametree s18 'main~'^$i)
+		ok18=$i
+}
+check 'A018 every commit' eq yes $ok18
+umnt s18
+# packs split by size
+mkrepo s18b
+R s18b config pack.packsizelimit 1m
+if(test -x $tt){
+	$tt genrandom a 660000 >$lz/srv/s18b/a
+	$tt genrandom b 800000 >$lz/srv/s18b/b
+	$tt genrandom c 1280000 >$lz/srv/s18b/c
+	commit s18b big
+	R s18b repack -q -ad
+	check 'A018 several packs' eval '! ~ `{ls $lz/srv/s18b/.git/objects/pack/*.pack | wc -l} 1'
+	mnt s18b
+	check 'A018 split packs' sametree s18b HEAD
+	umnt s18b
+}
+
+echo @@ A019 server gc between mount and read @@
+mkrepo s19
+commit s19 one a a b bb c/c ccc
+mntas a19 s19
+m=$lz/mnt/a19
+test -d $m/HEAD/tree
+R s19 gc -q --prune'=now' --aggressive
+check 'A019 read after gc' same $m/HEAD/tree/b echo bb
+check 'A019 alive' alive a19
+umnt a19
+
+echo @@ A020 git gc on the cache @@
+mkrepo s20
+for(i in `{seq -w 0 19})
+	echo content$i >$lz/srv/s20/f$i
+commit s20 twenty
+mntas a20 s20
+m=$lz/mnt/a20
+for(i in `{seq -w 0 19 | sed 10q})
+	cat $m/HEAD/tree/f$i >/dev/null
+c20=`{R s20 rev-parse HEAD}
+C a20 gc -q
+check 'A020 one promisor pack after gc' eq 1 `{ls $lz/cache/a20/.git/objects/pack/*.promisor | wc -l}
+ok20=yes
+for(i in `{seq -w 0 19}){
+	if(! same $m/object/$c20/tree/f$i echo content$i)
+		ok20=$i
+}
+check 'A020 reads after gc' eq yes $ok20
+check 'A020 branches after gc' eq main `{ls $m/branch/heads | sed 's,.*/,,'}
+check 'A020 HEAD after gc' same $m/HEAD/tree/f00 echo content00
+C a20 repack -q -a -d
+ok20=yes
+for(i in `{seq -w 0 19}){
+	if(! same $m/object/$c20/tree/f$i echo content$i)
+		ok20=$i
+}
+check 'A020 reads after repack' eq yes $ok20
+check 'A020 fsck' C a20 fsck --no-progress
+umnt a20
+mv $lz/srv/s20 $lz/srv/s20.gone
+mntas a20 s20 >[2]/dev/null
+ok20=yes
+for(i in `{seq -w 0 19}){
+	if(! same $m/object/$c20/tree/f$i echo content$i)
+		ok20=$i
+}
+check 'A020 offline after gc' eq yes $ok20
+check 'A020 offline: no fetches' eq 0 `{fetches a20}
+umnt a20
+mv $lz/srv/s20.gone $lz/srv/s20
+
+echo @@ A021 cache not writable @@
+mntas a21 s19
+m=$lz/mnt/a21
+cat $m/HEAD/tree/a >/dev/null
+chmod a-w $lz/cache/a21/.git/objects $lz/cache/a21/.git/objects/pack
+if(touch $lz/cache/a21/.git/objects/pack/x >[2]/dev/null){
+	rm -f $lz/cache/a21/.git/objects/pack/x
+	echo skipped A021: permissions not enforced here
+}
+if not{
+	check 'A021 b fails' no cat $m/HEAD/tree/b
+	check 'A021 error says why' nonempty `{ctl a21 error}
+	check 'A021 a still read' same $m/HEAD/tree/a echo a
+	chmod ug+w $lz/cache/a21/.git/objects $lz/cache/a21/.git/objects/pack
+	check 'A021 b after chmod' delta a21 1 cat $m/HEAD/tree/b
+	check 'A021 b' same $m/HEAD/tree/b echo bb
+}
+chmod ug+w $lz/cache/a21/.git/objects $lz/cache/a21/.git/objects/pack
+umnt a21
+
+echo @@ A022 stale locks in the cache @@
+mntas a22 s19
+m=$lz/mnt/a22
+cat $m/HEAD/tree/a >/dev/null
+umnt a22
+g=$lz/cache/a22/.git
+touch $g/shallow.lock $g/packed-refs.lock $g/refs/heads/main.lock
+echo PACK >$g/objects/pack/tmp_pack_XXXX
+mntas a22 s19
+check 'A022 fetch' eval 'echo fetch >$m/ctl'
+check 'A022 cached read' same $m/HEAD/tree/a echo a
+check 'A022 new read' same $m/HEAD/tree/b echo bb
+check 'A022 branches' eq main `{ls $m/branch/heads | sed 's,.*/,,'}
+check 'A022 git reads the cache' eq one `{C a22 log --format'=%s'}
+R s19 branch -q side
+echo fetch >$m/ctl
+check 'A022 refs refreshed' eq 'main side' `{ls $m/branch/heads | sed 's,.*/,,'}
+umnt a22
+
+finish

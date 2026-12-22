@@ -1,0 +1,124 @@
+#!/bin/rc
+# git/fs -r: gitlinks are empty directories and never fetched
+# (scenarios D013-D016, from git-scm t6xxx-t9xxx)
+
+. ./lazyutil.rc
+
+tab='	'
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# empty dir: dir is an empty directory
+fn empty {
+	if(! test -d $1)
+		status=notdir
+	if not{
+		_l=`{ls $1}
+		~ $#_l 0
+	}
+}
+
+# D013
+echo @@ gitlink to a commit the server lacks @@
+mkrepo sub
+commit sub subone s s
+sc=`{R sub rev-parse HEAD}
+mkrepo d13
+commit d13 base f f
+echo '[submodule "sub"]' >$lz/srv/d13/.gitmodules
+echo '	path = sub' >>$lz/srv/d13/.gitmodules
+echo '	url = ../sub' >>$lz/srv/d13/.gitmodules
+R d13 add .gitmodules
+R d13 update-index --add --cacheinfo 160000,$sc,sub
+R d13 commit -q -m super
+check 'D013 setup: server lacks it' no R d13 cat-file -e $sc
+mnt d13
+m=$lz/mnt/d13/HEAD/tree
+check 'D013 commit fetched' same $lz/mnt/d13/HEAD/msg echo super
+f=`{fetches d13}
+check 'D013 listing' eq '.gitmodules f sub' `{ls -p $m}
+check 'D013 listing: one fetch for the files' eq `{plus $f 1} `{fetches d13}
+check 'D013 sub is an empty dir' empty $m/sub
+check 'D013 cd sub' eval '@{cd '^$m/sub^'}'
+check 'D013 .gitmodules' same $m/.gitmodules R d13 cat-file blob HEAD:.gitmodules
+check 'D013 sub never fetched' eq `{plus $f 1} `{fetches d13}
+check 'D013 not in the cache' no G -C $lz/cache/d13 cat-file -e $sc
+umnt d13
+
+# D014
+echo @@ gitlink to a commit of the same repository @@
+mkrepo d14
+commit d14 one file one
+commit d14 two file two
+commit d14 three file three
+old=`{R d14 rev-parse HEAD~1}
+tip=`{R d14 rev-parse HEAD}
+R d14 checkout -q --orphan super
+R d14 rm -q -r --cached .
+rm $lz/srv/d14/file
+commit d14 s1 super-file s
+R d14 update-index --add --cacheinfo 160000,$old,sub
+R d14 update-index --add --cacheinfo 160000,$tip,subtip
+R d14 commit -q -m s2
+R d14 checkout -q main
+mnt d14
+m=$lz/mnt/d14/branch/heads/super/tree
+f=`{fetches d14}
+check 'D014 sub empty' empty $m/sub
+check 'D014 sub not fetched' eq $f `{fetches d14}
+check 'D014 sub not cached' no G -C $lz/cache/d14 cat-file -e $old
+# the tip of main is in the cache, as a ref: still an empty directory
+check 'D014 gitlink to a cached commit is empty' empty $m/subtip
+check 'D014 listing' eq 'sub subtip super-file' `{ls -p $m}
+f=`{fetches d14}
+check 'D014 object/gitlink' same $lz/mnt/d14/object/$old/msg echo two
+check 'D014 object/gitlink fetched once' eq `{plus $f 1} `{fetches d14}
+check 'D014 object/gitlink tree' eq file `{ls -p $lz/mnt/d14/object/$old/tree}
+check 'D014 object/gitlink file' same $lz/mnt/d14/object/$old/tree/file echo two
+check 'D014 sub still empty' empty $m/sub
+umnt d14
+
+# D015
+echo @@ gitlink with the null id @@
+mkrepo d15
+commit d15 one a a
+t=`{{
+	R d15 ls-tree HEAD
+	echo 160000 commit 0000000000000000000000000000000000000000^$tab^broken
+} | R d15 mktree}
+R d15 update-ref refs/heads/main `{R d15 commit-tree -p HEAD -m null $t}
+mnt d15
+m=$lz/mnt/d15/HEAD/tree
+f=`{fetches d15}
+check 'D015 ls -l' eval 'ls -l '^$m^' >/dev/null'
+check 'D015 listing' eq 'a broken' `{ls -p $m}
+check 'D015 broken empty' empty $m/broken
+check 'D015 other file' same $m/a echo a
+check 'D015 only the file fetched' eq `{plus $f 1} `{fetches d15}
+check 'D015 alive' eval 'cat '^$lz/mnt/d15/ctl^' >/dev/null'
+umnt d15
+
+# D016
+echo @@ gitlinks at odd paths @@
+mkrepo d16
+commit d16 one f f
+for(p in -sub a/sm sub-ünicode x/one y/two)
+	R d16 update-index --add --cacheinfo 160000,$sc,$p
+R d16 commit -q -m links
+mnt d16
+m=$lz/mnt/d16/HEAD/tree
+f=`{fetches d16}
+check 'D016 top' eq '-sub a f sub-ünicode x y' `{ls -p $m}
+check 'D016 a' eq sm `{ls -p $m/a}
+check 'D016 x' eq one `{ls -p $m/x}
+check 'D016 y' eq two `{ls -p $m/y}
+check 'D016 ls -l' eval 'ls -l '^$m^' '^$m/a^' '^$m/x^' '^$m/y^' >/dev/null'
+for(p in -sub a/sm sub-ünicode x/one y/two)
+	check 'D016 '^$p^' empty' empty $m/$p
+check 'D016 cd -sub' eval '@{cd '^$m/-sub^'}'
+check 'D016 only f fetched' eq `{plus $f 1} `{fetches d16}
+umnt d16
+
+finish

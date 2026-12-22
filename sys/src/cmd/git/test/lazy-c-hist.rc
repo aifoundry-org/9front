@@ -1,0 +1,148 @@
+#!/bin/rc
+# git/fs -r: walking history, and the shallow cache
+# (scenarios C035-C040 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+echo @@ shallow walk @@
+# C035
+srv l
+for(i in `{seq 10})
+	commit l $i
+m=$lz/mnt/l
+mnt l
+check 'C035 HEAD shallow at the start' eq `{R l rev-parse HEAD} `{shallow l}
+h=`{cat $m/HEAD/hash}
+for(i in 9 8 7 6 5){
+	h=`{cat $m/object/$h/parent}
+	check 'C035 parent '^$i^', one fetch' delta l 1 cat $m/object/$h/msg
+	check 'C035 message '^$i same $m/object/$h/msg echo $i
+	check 'C035 shallow is the oldest commit '^$i eq $h `{shallow l}
+	want=`{seq 10 -1 $i}
+	check 'C035 git log sees what was fetched '^$i eq $"want `{G -C $lz/cache/l log --format'=%s' main}
+	check 'C035 fsck --connectivity-only '^$i fsck l --connectivity-only
+}
+umnt l
+
+# C036
+srv g
+for(c in one two three)
+	commit g $c
+R g checkout -q -b side main~1
+commit g four
+commit g five
+R g checkout -q main
+R g merge -q --no-ff -m merge side
+R g branch -q -D side
+m=$lz/mnt/g
+mnt g
+mg=`{R g rev-parse HEAD}
+p1=`{R g rev-parse 'HEAD^1'}
+p2=`{R g rev-parse 'HEAD^2'}
+check 'C036 first parent' same $m/object/$p1/msg echo three
+want=`{lines $mg $p1 | sort}
+check 'C036 merge still shallow, with its first parent' eq $"want `{shallow g}
+check 'C036 second parent' same $m/object/$p2/msg echo five
+want=`{lines $p1 $p2 | sort}
+check 'C036 both parents shallow, not the merge' eq $"want `{shallow g}
+check 'C036 all shallow commits are cached' incache g `{shallow g}
+check 'C036 rev-list --all' eq 3 `{G -C $lz/cache/g rev-list --all | wc -l}
+umnt g
+
+# C039
+srv r
+for(i in 1 2 3 4)
+	commit r $i
+m=$lz/mnt/r
+mnt r
+h=`{cat $m/HEAD/hash}
+while(! ~ $#h 0)
+	h=`{cat $m/object/$h/parent}
+check 'C039 nothing shallow at the root' eq '' `{shallow r}
+check 'C039 not a shallow repository' eq false `{G -C $lz/cache/r rev-parse --is-shallow-repository}
+check 'C039 the whole log' eq 4 `{G -C $lz/cache/r log --oneline | wc -l}
+umnt r
+
+echo @@ odd servers @@
+# C037
+srv full
+for(i in 1 2 3 4)
+	commit full $i
+G clone -q --bare --no-local --depth'=2' file://$lz/srv/full $lz/srv/s
+R s config uploadpack.allowFilter true
+c3=`{R full rev-parse HEAD~1}
+c2=`{R full rev-parse HEAD~2}
+m=$lz/mnt/s
+mnt s
+check 'C037 shallow server: HEAD' same $m/HEAD/msg echo 4
+check 'C037 its parent' eq $c3 `{cat $m/HEAD/parent}
+check 'C037 parent fetched' same $m/object/$c3/msg echo 3
+check 'C037 parent of the server''s boundary' eq $c2 `{cat $m/object/$c3/parent}
+check 'C037 not on the server' no ls $m/object/$c2
+check 'C037 error in ctl' grep -s '^error ' $m/ctl
+check 'C037 survives' alive s
+commit full 5
+R full push -q $lz/srv/s main
+ctlfetch s
+check 'C037 pushed after' same $m/HEAD/msg echo 5
+umnt s
+
+# C038
+srv b
+commit b orig file 1
+commit b update file 2
+m=$lz/mnt/b
+mnt b
+check 'C038 file' same $m/HEAD/tree/file echo 2
+commit b repeat file 1
+R b repack -q -adb
+ctlfetch b
+check 'C038 the tree of a commit behind the boundary' same $m/HEAD/tree/file echo 1
+check 'C038 that tree' test -d $m/object/`{R b rev-parse 'HEAD^{tree}'}
+check 'C038 fsck' fsck b
+umnt b
+
+# C040
+srv x
+R x config gc.auto 0
+for(i in 1 2 3 4 5)
+	commit x $i
+c3=`{R x rev-parse HEAD~2}
+c4=`{R x rev-parse HEAD~1}
+rm -f `{loose x $c3}
+m=$lz/mnt/x
+mnt x
+check 'C040 commit missing on the server: HEAD' same $m/HEAD/msg echo 5
+check 'C040 parent' same $m/object/$c4/msg echo 4
+check 'C040 its parent' eq $c3 `{cat $m/object/$c4/parent}
+check 'C040 missing commit is an error' no ls $m/object/$c3
+check 'C040 server''s error in ctl' grep -s '^error .*'^$c3 $m/ctl
+check 'C040 nothing left half made' nopartial x
+check 'C040 survives' alive x
+umnt x
+# a tag of the missing commit: the other refs still work
+echo $c3 >$lz/srv/x/.git/refs/tags/three
+fresh x
+mnt x >[2]/dev/null
+check 'C040 tag of a missing commit: HEAD still reads' same $m/HEAD/msg echo 5
+check 'C040 the other branches are there' eq main `{ls $m/branch/heads | sed 's,.*/,,'}
+check 'C040 survives' alive x
+umnt x
+# main points to a missing commit, HEAD is detached at one
+srv y
+R y config gc.auto 0
+commit y one
+commit y two
+mn=`{R y rev-parse HEAD}
+R y checkout -q --detach HEAD~1
+rm -f `{loose y $mn}
+m=$lz/mnt/y
+mnt y >[2]/dev/null
+check 'C040 missing tip: HEAD reads' same $m/HEAD/msg echo one
+check 'C040 missing tip: main errs' no cat $m/branch/heads/main/msg
+check 'C040 survives' alive y
+check 'C040 nothing left half made' nopartial y
+umnt y
+
+finish

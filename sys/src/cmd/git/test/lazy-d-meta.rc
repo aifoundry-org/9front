@@ -1,0 +1,262 @@
+#!/bin/rc
+# git/fs -r: commit and tag metadata (scenarios D023-D029,
+# from git-scm t6xxx-t9xxx)
+
+. ./lazyutil.rc
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# bin word...: the bytes; words '#n' are the byte n
+fn bin {
+	awk 'BEGIN { for(i = 1; i < ARGC; i++) if(ARGV[i] ~ /^#[0-9]+$/) printf "%c", substr(ARGV[i], 2)+0; else printf "%s", ARGV[i] }' $* | tcs -f utf -t latin1
+}
+
+# rawcommit name file: a commit object made of file
+fn rawcommit {
+	R $1 hash-object -w --literally -t commit --stdin <$2
+}
+
+# ident name rev who: what the author or committer file
+# holds, from git-scm: name <email>
+fn ident {
+	R $1 log -1 --format'=%'^$3^'n <%'^$3^'e>' $2 | sed 's/^ //'
+}
+
+# D023
+echo @@ odd idents @@
+mkrepo d23
+commit d23 base f f
+t=`{R d23 rev-parse 'HEAD^{tree}'}
+p=`{R d23 rev-parse HEAD}
+fn mk {
+	{
+		echo tree $t
+		echo parent $p
+		if(! ~ $1 -)
+			echo author $1
+		echo committer $2
+		echo
+		echo $3
+	} >$lz/c
+	p=`{rawcommit d23 $lz/c}
+}
+mk ' <> 1234567890 +0000' ' <> 1234567890 +0000' 'empty idents'
+mk '<noname> 1234567890 +0000' 'C O Mitter <committer@example.com> 1112911993 -0700' 'no name'
+mk 'Name. <x@y> 1 +0000' 'C O Mitter. <c@y> 1 +0000' 'trailing dot'
+mk - 'C O Mitter <committer@example.com> 1112911993 -0700' 'no author'
+mk 'A U Thor <author@example.com> 1112911993 -0700' 'C O Mitter <committer@example.com> 1112911993 -0700' 'normal'
+R d23 update-ref refs/heads/main $p
+mnt d23
+m=$lz/mnt/d23/object
+for(r in HEAD~1 HEAD~2 HEAD~3 HEAD~4 HEAD){
+	c=`{R d23 rev-parse $r}
+	msg=`{R d23 log -1 --format'=%s' $r}
+	check 'D023 '^$"msg^' msg' same $m/$c/msg echo $msg
+	if(! ~ $"msg 'no author')
+		check 'D023 '^$"msg^' author' same $m/$c/author ident d23 $r a
+	check 'D023 '^$"msg^' committer' same $m/$c/committer ident d23 $r c
+}
+c=`{R d23 rev-parse HEAD~1}
+check 'D023 no author: empty or an error' no nonempty `{cat $m/$c/author >[2]/dev/null}
+check 'D023 no author: tree' same $m/$c/tree/f echo f
+check 'D023 alive' same $lz/mnt/d23/HEAD/tree/f echo f
+umnt d23
+
+# D024
+echo @@ odd dates @@
+mkrepo d24
+{
+	for(d in '1234567890 +051800' '0 +0000' '4102444800 -1200' '1 +1400' '1000 +0000'){
+		echo commit refs/heads/main
+		echo committer C O Mitter '<committer@example.com>' $d
+		echo data '<<EOF'
+		echo date $d
+		echo EOF
+		echo M 644 inline f
+		echo data '<<EOF'
+		echo $d
+		echo EOF
+		echo
+	}
+} >$lz/stream
+R d24 fast-import --quiet --date-format'=raw-permissive' <$lz/stream
+mnt d24
+m=$lz/mnt/d24/object
+for(r in HEAD HEAD~1 HEAD~2 HEAD~3 HEAD~4){
+	c=`{R d24 rev-parse $r}
+	check 'D024 '^$r^' committer' same $m/$c/committer ident d24 $r c
+	check 'D024 '^$r^' ls -l' eval 'ls -l '^$m/$c^' >/dev/null'
+	w=`{R d24 log -1 --format'=%P' $r}
+	check 'D024 '^$r^' parent' eq $"w `{cat $m/$c/parent}
+	check 'D024 '^$r^' file' same $m/$c/tree/f R d24 cat-file blob $r:f
+}
+umnt d24
+
+# D025
+echo @@ commit encodings @@
+mkrepo d25
+{
+	echo commit refs/heads/main
+	bin 'author Ren' '#233' ' <r@x> 1112911993 -0700' '#10'
+	echo 'committer C O Mitter <committer@example.com> 1112911993 -0700'
+	echo 'encoding iso-8859-7'
+	echo 'data <<EOF'
+	bin 'Pi: ' '#240' '#10'
+	echo EOF
+	echo
+} >$lz/stream
+R d25 fast-import --quiet <$lz/stream
+check 'D025 setup: encoding header' eq iso-8859-7 `{R d25 cat-file commit HEAD | grep '^encoding' | awk '{ print $2 }'}
+mnt d25
+m=$lz/mnt/d25/HEAD
+check 'D025 msg raw bytes' same $m/msg bin 'Pi: ' '#240' '#10'
+check 'D025 author raw bytes' same $m/author bin 'Ren' '#233' ' <r@x>' '#10'
+check 'D025 no encoding in msg' no grep -s encoding $m/msg
+umnt d25
+
+# D026
+echo @@ odd messages @@
+mkrepo d26
+commit d26 base f f
+t=`{R d26 rev-parse 'HEAD^{tree}'}
+fn headers {
+	echo tree $t
+	echo 'author A U Thor <author@example.com> 1112911993 -0700'
+	echo 'committer C O Mitter <committer@example.com> 1112911993 -0700'
+}
+# body name: commits headers, a blank line and the body in $lz/body.name
+fn body {
+	{ headers; echo; cat $lz/body.$1 } >$lz/c
+	R d26 update-ref refs/heads/$1 `{rawcommit d26 $lz/c}
+}
+touch $lz/body.empty
+body empty
+headers >$lz/c
+R d26 update-ref refs/heads/noblank `{rawcommit d26 $lz/c}
+touch $lz/body.noblank
+{ echo; echo; echo foo } >$lz/body.newlines
+body newlines
+echo -n foo >$lz/body.unterminated
+body unterminated
+awk 'BEGIN { for(i = 0; i < 16384; i++) printf "line %058d\n", i }' >$lz/body.long
+body long
+bin 'before' '#0' 'after' '#10' >$lz/body.nul
+body nul
+echo '  indented' >$lz/body.indented
+body indented
+mnt d26
+m=$lz/mnt/d26/branch/heads
+for(b in empty noblank newlines unterminated long nul indented){
+	check 'D026 '^$b^' as stored' cmp $m/$b/msg $lz/body.$b
+}
+check 'D026 long length' eq 1048576 `{cat $m/long/msg | wc -c}
+check 'D026 alive' same $m/main/tree/f echo f
+umnt d26
+
+# D027
+echo @@ signatures and mergetags @@
+mkrepo d27
+commit d27 base f f
+R d27 tag -a -m 'tag msg' t
+R d27 checkout -q -b side
+commit d27 side s s
+R d27 checkout -q main
+commit d27 other o o
+t=`{R d27 rev-parse 'HEAD^{tree}'}
+p1=`{R d27 rev-parse HEAD}
+p2=`{R d27 rev-parse side}
+tg=`{R d27 rev-parse t}
+{
+	echo tree $t
+	echo parent $p1
+	echo parent $p2
+	echo 'author A U Thor <author@example.com> 1112911993 -0700'
+	echo 'committer C O Mitter <committer@example.com> 1112911993 -0700'
+	echo 'mergetag object '^`{R d27 rev-parse 't^{commit}'}
+	echo ' type commit'
+	echo ' tag t'
+	echo ' tagger C O Mitter <committer@example.com> 1112911993 -0700'
+	echo ' '
+	echo ' tag msg'
+	echo 'gpgsig -----BEGIN PGP SIGNATURE-----'
+	echo ' '
+	echo ' iQEzBAABCAAdFiEEPGPSIGNATUREPGPSIGNATUREPGPSIGNATUREPGP'
+	echo ' =abcd'
+	echo ' -----END PGP SIGNATURE-----'
+	echo 'gpgsig-sha256 -----BEGIN PGP SIGNATURE-----'
+	echo ' iQEzBAABCAAdFiEEPGPSIGNATURE256'
+	echo ' -----END PGP SIGNATURE-----'
+	echo
+	echo 'signed merge'
+} >$lz/c
+R d27 update-ref refs/heads/main `{rawcommit d27 $lz/c}
+check 'D027 setup: git sees the signature' eq 1 `{R d27 log -1 --format'=%s' HEAD | grep -c 'signed merge'}
+mnt d27
+m=$lz/mnt/d27/HEAD
+check 'D027 msg' same $m/msg echo signed merge
+fn parents {
+	R $1 log -1 --format'=%P' $2 | tr ' ' '\012'
+}
+check 'D027 parents' same $m/parent parents d27 HEAD
+check 'D027 author' same $m/author ident d27 HEAD a
+check 'D027 committer' same $m/committer ident d27 HEAD c
+check 'D027 no signature anywhere' no grep -s 'PGP|SIGNATURE|mergetag|tag msg' $m/msg $m/author $m/committer $m/parent
+check 'D027 tree' same $m/tree/o echo o
+umnt d27
+
+# D028
+echo @@ tag chains, tags of trees and blobs @@
+mkrepo d28
+commit d28 one file one
+commit d28 two file two dir/x x
+R d28 -c advice.nestedTag'=false' tag -a -m t1 annotated 'HEAD^'
+R d28 -c advice.nestedTag'=false' tag -a -m t2 doubly annotated
+R d28 -c advice.nestedTag'=false' tag -a -m tt tree_tag 'HEAD^{tree}'
+R d28 tag lw_tree 'HEAD^{tree}'
+R d28 -c advice.nestedTag'=false' tag -a -m bt blobtag HEAD:file
+R d28 tag lw_blob HEAD:file
+R d28 -c advice.nestedTag'=false' tag -a -m tagtree tagtree_tag tree_tag
+mnt d28
+m=$lz/mnt/d28
+t=$m/branch/tags
+check 'D028 all listed' eq 'annotated blobtag doubly lw_blob lw_tree tagtree_tag tree_tag' `{ls -p $t}
+check 'D028 annotated is the commit' same $t/annotated/msg echo one
+check 'D028 annotated hash' eq `{R d28 rev-parse 'annotated^{commit}'} `{cat $t/annotated/hash}
+check 'D028 doubly peels to the commit' same $t/doubly/msg echo one
+check 'D028 tree_tag is the tree' eq 'dir file' `{ls -p $t/tree_tag}
+check 'D028 tree_tag file' same $t/tree_tag/file echo two
+check 'D028 tagtree_tag is the tree' eq 'dir file' `{ls -p $t/tagtree_tag}
+check 'D028 lw_tree is the tree' eq 'dir file' `{ls -p $t/lw_tree}
+check 'D028 lw_tree/dir/x' same $t/lw_tree/dir/x echo x
+f=`{fetches d28}
+check 'D028 lw_blob is the blob' same $t/lw_blob echo two
+check 'D028 blobtag is the blob' same $t/blobtag echo two
+# a blob named by a ref is wanted with the refs
+check 'D028 blob came with the refs' eq $f `{fetches d28}
+for(g in annotated doubly tree_tag blobtag tagtree_tag)
+	check 'D028 object/'^$g^' raw' same $m/object/^`{R d28 rev-parse $g} R d28 cat-file tag $g
+o=`{sed -n 's/^object //p' $m/object/^`{R d28 rev-parse doubly}}
+check 'D028 doubly: object line followed' same $m/object/$o R d28 cat-file tag annotated
+check 'D028 alive' same $m/HEAD/tree/file echo two
+umnt d28
+
+# D029
+echo @@ tag without a tagger @@
+mkrepo d29
+commit d29 one f f
+tg=`{{
+	echo object `{R d29 rev-parse HEAD}
+	echo type commit
+	echo tag rosten
+} | R d29 hash-object -w --literally -t tag --stdin}
+R d29 update-ref refs/tags/sonnenschein $tg
+mnt d29
+m=$lz/mnt/d29
+check 'D029 listed by ref name' eq sonnenschein `{ls -p $m/branch/tags}
+check 'D029 peels' same $m/branch/tags/sonnenschein/msg echo one
+check 'D029 raw' same $m/object/$tg R d29 cat-file tag $tg
+umnt d29
+
+finish

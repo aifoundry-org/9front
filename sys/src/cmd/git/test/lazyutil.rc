@@ -177,7 +177,16 @@ fn sametree {
 	! test -s $lz/bad
 }
 
+# The servers share the namespace that holds their mounts,
+# so they only go when they are unmounted.
+fn unmountall {
+	for(_m in `{ls $lz/mnt >[2]/dev/null})
+		unmount $_m >[2]/dev/null
+	unmount $lz/wire >[2]/dev/null
+}
+
 fn finish {
+	unmountall
 	if(! ~ $#fails 0){
 		echo $nok ok, $#fails failed: $fails
 		exit $#fails^' failed'

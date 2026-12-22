@@ -1,0 +1,383 @@
+#!/bin/rc
+# git/fs -r: transports and servers (scenarios A060-A068)
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+th=/usr/glenda/src/git-2.56.1/t/helper/test-httpd
+gport=19418
+hport=18080
+
+# daemon: git daemon on gport serving srv; its pid in dpid
+fn daemon {
+	@{rfork s; exec /bin/git-scm/git daemon --export-all --base-path'='$lz/srv --reuseaddr --listen'='127.0.0.1 --port'='$gport >[2]$lz/daemon.log} &
+	dpid=$apid
+	servers=($servers $dpid)
+	# wait until it answers
+	for(i in 1 2 3 4 5 6 7 8 9 10)
+		if(! G ls-remote git://127.0.0.1:$gport/ping >/dev/null >[2=1])
+			sleep 1
+}
+
+fn undaemon {
+	killtree $dpid
+	sleep 1
+}
+
+# samelens name rev dir: the sizes in dir are git's
+fn samelens {
+	lens $3 | sort >$lz/got
+	same $lz/got eval 'gitlens '$1' '$2' | sort'
+}
+
+# fingerprint name: names, sizes and sums of what mount name shows
+fn fingerprint {
+	@{cd $lz/mnt/$1/HEAD/tree && walk -e p | sort} >$lz/fp.$1
+	@{cd $lz/mnt/$1/HEAD/tree && for(f in `{walk -f -e p | sort}) echo $f `{sha1sum <$f}} >>$lz/fp.$1
+	ls -l $lz/mnt/$1/HEAD/tree | awk '{ print $1, $6, $10 }' | sed 's,/n/lazy/mnt/[^/]*/,,' >>$lz/fp.$1
+}
+
+# readseq name: the A001-A003 reads; the fetch counters after each
+fn readseq {
+	_s=`{fetches $1}
+	ls $lz/mnt/$1/HEAD/tree >/dev/null
+	_s=($_s `{fetches $1})
+	cat $lz/mnt/$1/HEAD/tree/a >/dev/null
+	_s=($_s `{fetches $1})
+	cat $lz/mnt/$1/HEAD/tree/d/b >/dev/null
+	_s=($_s `{fetches $1})
+	cat $lz/mnt/$1/HEAD/tree/a >/dev/null
+	_s=($_s `{fetches $1})
+	ls -l $lz/mnt/$1/HEAD/tree/d >/dev/null
+	_s=($_s `{fetches $1})
+	fingerprint $1
+	_s=($_s `{fetches $1})
+	echo $_s
+}
+
+echo @@ A060 same results over ssh, git:// and http @@
+mkrepo s60
+commit s60 one a 'file a' d/b 'file b' d/c 'file c' d/e/f 'deep f' x 'file x'
+commit s60 two a 'a again' d/g 'file g'
+R s60 tag v1 'HEAD^'
+mkrepo ping
+commit ping ping
+daemon
+mkdir -p $lz/httpd/www/s60
+bind $lz/srv/s60 $lz/httpd/www/s60
+@{rfork s; cd $lz/httpd && exec $th -d $lz/httpd -p $hport >$lz/httpd.log >[2=1]} &
+hpid=$apid
+servers=($servers $hpid)
+for(i in 1 2 3 4 5)
+	if(! test -s $lz/httpd/httpd.pid)
+		sleep 1
+check 'A060 test-httpd runs' test -s $lz/httpd/httpd.pid
+check 'A060 oracle over git://' eq `{R s60 rev-parse HEAD} `{G ls-remote git://127.0.0.1:$gport/s60 HEAD | awk '{print $1}'}
+check 'A060 oracle over http' eq `{R s60 rev-parse HEAD} `{G ls-remote http://127.0.0.1:$hport/smart/s60 HEAD | awk '{print $1}'}
+mntas s60 s60
+mntas c60git s60 git://127.0.0.1:$gport/s60
+mntas c60http s60 http://127.0.0.1:$hport/smart/s60
+for(n in s60 c60git c60http){
+	check 'A060 '^$n^' mounted' alive $n
+	check 'A060 '^$n^' HEAD' eq `{R s60 rev-parse HEAD} `{cat $lz/mnt/$n/HEAD/hash}
+	check 'A060 '^$n^' tag' eq `{R s60 rev-parse 'v1^{commit}'} `{cat $lz/mnt/$n/branch/tags/v1/hash}
+}
+sq=`{readseq s60}
+gq=`{readseq c60git}
+hq=`{readseq c60http}
+echo fetches: ssh $"sq';' git $"gq';' http $"hq
+check 'A060 git:// fingerprint' cmp $lz/fp.s60 $lz/fp.c60git
+check 'A060 http fingerprint' cmp $lz/fp.s60 $lz/fp.c60http
+check 'A060 git:// fetches' eq $"sq $"gq
+check 'A060 http fetches' eq $"sq $"hq
+check 'A060 tree is git''s over ssh' sametree s60 HEAD
+for(n in s60 c60git c60http){
+	check 'A060 '^$n^' content a' same $lz/mnt/$n/HEAD/tree/a R s60 cat-file blob HEAD:a
+	check 'A060 '^$n^' fsck' C $n fsck --connectivity-only >/dev/null >[2]/dev/null
+}
+commit s60 three x 'x changed'
+for(n in s60 c60git c60http){
+	echo fetch >$lz/mnt/$n/ctl
+	check 'A060 '^$n^' refresh' same $lz/mnt/$n/HEAD/tree/x echo 'x changed'
+}
+check 'A060 git:// fetch count after refresh' eq `{fetches s60} `{fetches c60git}
+check 'A060 http fetch count after refresh' eq `{fetches s60} `{fetches c60http}
+for(n in s60 c60git c60http)
+	umnt $n
+
+echo @@ A061 server without filter support @@
+mkrepo s61
+commit s61 one a 'file a' d/b 'file b'
+R s61 config uploadpack.allowFilter false
+mnt s61 >[2]$lz/err
+check 'A061 mounted' alive s61
+cat $lz/err
+cat $lz/mnt/s61/ctl
+if(cat $lz/mnt/s61/HEAD/tree/a >$lz/got >[2]$lz/err){
+	check 'A061 content by fallback' same $lz/got echo 'file a'
+	check 'A061 ls -l sizes' samelens s61 HEAD $lz/mnt/s61/HEAD/tree
+	check 'A061 sametree' sametree s61 HEAD
+}
+if not{
+	echo walk error: `{cat $lz/err}
+	check 'A061 a clear error' eval 'grep -s ''filter'' $lz/err || ctl s61 error | grep -s filter'
+}
+check 'A061 alive' alive s61
+check 'A061 cache fsck' C s61 fsck --connectivity-only >/dev/null >[2]/dev/null
+umnt s61
+
+echo @@ A062 unadvertised and unreachable objects @@
+mkrepo s62
+commit s62 one a 'file a'
+U=`{echo unreferenced | R s62 hash-object -w --stdin}
+N=`{echo note | R s62 commit-tree 'HEAD^{tree}'}
+R s62 update-ref refs/notes/x $N
+# gitok obj: git-scm can fetch obj by id from the server, by v2
+fn gitok {
+	rm -rf $lz/o62
+	G init -q --bare $lz/o62
+	G -C $lz/o62 -c protocol.version'=2' fetch -q --no-tags file://$lz/srv/s62 $1 >[2]/dev/null
+}
+for(cfg in none reachable any){
+	R s62 config --unset uploadpack.allowanysha1inwant
+	R s62 config --unset uploadpack.allowreachablesha1inwant
+	switch($cfg){
+	case reachable
+		R s62 config uploadpack.allowreachablesha1inwant true
+	case any
+		R s62 config uploadpack.allowanysha1inwant true
+	}
+	rm -rf $lz/cache/c62$cfg
+	mntas c62$cfg s62
+	m=$lz/mnt/c62$cfg
+	if(gitok $N){
+		echo git fetches the note commit, $cfg
+		check 'A062 '^$cfg^' note commit' same $m/object/$N/msg echo note
+	}
+	if not
+		check 'A062 '^$cfg^' note commit refused' no ls $m/object/$N
+	if(gitok $U){
+		echo git fetches the unreferenced blob, $cfg
+		check 'A062 '^$cfg^' blob' same $m/object/$U echo unreferenced
+	}
+	if not
+		check 'A062 '^$cfg^' blob refused' no cat $m/object/$U
+	check 'A062 '^$cfg^' alive' alive c62$cfg
+	check 'A062 '^$cfg^' still reads' same $m/HEAD/tree/a echo 'file a'
+	umnt c62$cfg
+}
+
+echo @@ A063 bad object names @@
+mkrepo s63
+commit s63 one a 'file a'
+mnt s63
+m=$lz/mnt/s63/object
+H=`{R s63 rev-parse HEAD}
+short=`{echo $H | awk '{print substr($0, 1, 7)}'}
+upper=`{echo $H | tr a-f A-F}
+for(n in foobar42 $short zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz $H^0){
+	check 'A063 '^$n^' fails' no ls $m/$n
+	check 'A063 '^$n^' fetches nothing' delta s63 0 ls $m/$n
+}
+if(ls $m/$upper >/dev/null >[2]/dev/null)
+	check 'A063 upper is the commit' eq $H `{cat $m/$upper/hash}
+if not
+	echo upper case hash refused
+check 'A063 upper fetches nothing' delta s63 0 ls $m/$upper
+nx=0000000000000000000000000000000000000042
+check 'A063 nonexistent fails' no ls $m/$nx
+f0=`{fetches s63}
+ls $m/$nx >/dev/null >[2]/dev/null
+f1=`{fetches s63}
+ls $m/$nx >/dev/null >[2]/dev/null
+f2=`{fetches s63}
+echo nonexistent hash costs `{echo $f1 - $f0 | hoc} then `{echo $f2 - $f1 | hoc} fetches
+check 'A063 nonexistent costs at most one fetch' test `{echo $f1 - $f0 | hoc} -le 1
+check 'A063 alive' alive s63
+check 'A063 still reads' same $lz/mnt/s63/HEAD/tree/a echo 'file a'
+umnt s63
+
+echo @@ A064 repository not found, unreachable, failing @@
+# (a) no such repository
+mkdir -p $lz/cache/s64a $lz/mnt/s64a
+if(@{cd $lz/cache/s64a && git/fs -r ssh://fake$lz/srv/nothere -m $lz/mnt/s64a -w $lz/wire} >[2]$lz/err){
+	check 'A064 (a) alive' alive s64a
+	check 'A064 (a) no branches' eq '' `{ls $lz/mnt/s64a/branch/heads}
+	check 'A064 (a) error in ctl' nonempty `{ctl s64a error}
+	unmount $lz/mnt/s64a
+}
+if not
+	check 'A064 (a) refused with an error' test -s $lz/err
+echo '(a)' `{cat $lz/err}
+# (b) ssh that exits 1, (c) a server speaking garbage
+cat >$lz/ssh1 <<'!'
+#!/bin/rc
+exit 1
+!
+cat >$lz/sshg <<'!'
+#!/bin/rc
+echo '0010garbage!!!!!!zzzzthis is not a pkt-line'
+cat >/dev/null
+!
+chmod +x $lz/ssh1 $lz/sshg
+for(k in 1 g){
+	mkdir -p $lz/wire$k $lz/cache/s64$k $lz/mnt/s64$k
+	gitwire -S $lz/ssh$k -m $lz/wire$k
+	mkrepo s64$k
+	commit s64$k one a 'file a'
+	if(@{cd $lz/cache/s64$k && git/fs -r ssh://fake$lz/srv/s64$k -m $lz/mnt/s64$k -w $lz/wire$k} >[2]$lz/err){
+		check 'A064 ('^$k^') alive' alive s64$k
+		check 'A064 ('^$k^') no branches' eq '' `{ls $lz/mnt/s64$k/branch/heads}
+		check 'A064 ('^$k^') walk fails' no cat $lz/mnt/s64$k/HEAD/tree/a
+		check 'A064 ('^$k^') error in ctl' nonempty `{ctl s64$k error}
+		unmount $lz/mnt/s64$k
+	}
+	if not
+		check 'A064 ('^$k^') refused with an error' test -s $lz/err
+	echo '('^$k^')' `{cat $lz/err}
+	unmount $lz/wire$k
+}
+# (d) the server goes away after the mount
+mkrepo s64d
+commit s64d one a 'file a' b 'file b'
+mntas s64d s64d git://127.0.0.1:$gport/s64d
+check 'A064 (d) mounted' same $lz/mnt/s64d/HEAD/tree/a echo 'file a'
+undaemon
+check 'A064 (d) uncached read fails' no cat $lz/mnt/s64d/HEAD/tree/b
+check 'A064 (d) alive' alive s64d
+check 'A064 (d) cached read works' same $lz/mnt/s64d/HEAD/tree/a echo 'file a'
+check 'A064 (d) refresh fails' no eval 'echo fetch >$lz/mnt/s64d/ctl'
+check 'A064 (d) refs kept' eq `{R s64d rev-parse HEAD} `{cat $lz/mnt/s64d/HEAD/hash}
+daemon
+check 'A064 (d) read after the server is back' same $lz/mnt/s64d/HEAD/tree/b echo 'file b'
+check 'A064 (d) fsck' C s64d fsck --connectivity-only >/dev/null >[2]/dev/null
+umnt s64d
+# (e) ssh repository moved away and back
+mkrepo s64e
+commit s64e one a 'file a' b 'file b'
+mnt s64e
+mv $lz/srv/s64e $lz/srv/s64e.away
+check 'A064 (e) read while gone fails' no cat $lz/mnt/s64e/HEAD/tree/b
+check 'A064 (e) alive' alive s64e
+mv $lz/srv/s64e.away $lz/srv/s64e
+check 'A064 (e) read when back' same $lz/mnt/s64e/HEAD/tree/b echo 'file b'
+umnt s64e
+
+echo @@ A065 corrupt and misnamed objects on the server @@
+# loose name rev: the loose file of an object
+fn loose {
+	_h=`{R $1 rev-parse $2}
+	echo $lz/srv/$1/.git/objects/`{echo $_h | awk '{print substr($0, 1, 2) "/" substr($0, 3)}'}
+}
+mkrepo s65a
+commit s65a one content.t 'the content' other 'other file'
+f=`{loose s65a HEAD:content.t}
+{dd -bs 1 -count 10 -if $f; echo -n X; dd -bs 1 -skip 11 -if $f} >$lz/bad >[2]/dev/null
+rm -f $f
+cp $lz/bad $f
+check 'A065 (a) git sees the corruption' no R s65a cat-file blob HEAD:content.t
+mnt s65a >[2]/dev/null
+check 'A065 (a) mounted' alive s65a
+check 'A065 (a) read fails' no cat $lz/mnt/s65a/HEAD/tree/content.t
+ls -l $lz/mnt/s65a/HEAD/tree >/dev/null >[2]/dev/null
+check 'A065 (a) alive' alive s65a
+check 'A065 (a) other file' same $lz/mnt/s65a/HEAD/tree/other echo 'other file'
+check 'A065 (a) nothing bad cached' C s65a fsck >/dev/null >[2]/dev/null
+umnt s65a
+mkrepo s65b
+commit s65b one content.t 'the content' other 'other file'
+X=`{echo corrupt | R s65b hash-object -w --stdin}
+f=`{loose s65b HEAD:content.t}
+rm -f $f
+cp `{loose s65b $X} $f
+rm -f `{loose s65b $X}
+mnt s65b >[2]/dev/null
+check 'A065 (b) mounted' alive s65b
+cat $lz/mnt/s65b/HEAD/tree/content.t >$lz/got >[2]$lz/err
+echo '(b)' `{cat $lz/err}
+check 'A065 (b) never the bytes corrupt' no grep -s corrupt $lz/got
+check 'A065 (b) read fails' no cat $lz/mnt/s65b/HEAD/tree/content.t
+ls -l $lz/mnt/s65b/HEAD/tree >/dev/null >[2]/dev/null
+check 'A065 (b) alive' alive s65b
+check 'A065 (b) other file' same $lz/mnt/s65b/HEAD/tree/other echo 'other file'
+check 'A065 (b) nothing bad cached' C s65b fsck >/dev/null >[2]/dev/null
+umnt s65b
+
+echo @@ A066 sha256 server @@
+G init -q -b main --object-format'=sha256' $lz/srv/s66
+R s66 config uploadpack.allowFilter true
+commit s66 one a 'file a'
+mkdir -p $lz/cache/s66 $lz/mnt/s66
+if(@{cd $lz/cache/s66 && git/fs -r ssh://fake$lz/srv/s66 -m $lz/mnt/s66 -w $lz/wire} >[2]$lz/err){
+	echo mounted: `{cat $lz/mnt/s66/ctl}
+	check 'A066 alive' alive s66
+	check 'A066 HEAD not served' no cat $lz/mnt/s66/HEAD/tree/a
+	check 'A066 error names the format' eval 'ctl s66 error | grep -s ''sha256|object.format|hash'''
+	unmount $lz/mnt/s66
+}
+if not{
+	echo refused: `{cat $lz/err}
+	check 'A066 error names the format' grep -s 'sha256|object.format|hash' $lz/err
+}
+check 'A066 no sha256 objects in the cache' no eval 'ls $lz/cache/s66/.git/objects/pack | grep -s .'
+mkrepo s66b
+commit s66b one a 'file a'
+mnt s66b
+check 'A066 a sha1 mount after' same $lz/mnt/s66b/HEAD/tree/a echo 'file a'
+umnt s66b
+
+echo @@ A067 replace refs and grafts are ignored @@
+mkrepo s67
+commit s67 one a 'file a'
+commit s67 two a 'file a2' b 'file b'
+commit s67 three c 'file c'
+H=`{R s67 rev-parse HEAD}
+P=`{R s67 rev-parse 'HEAD^'}
+PP=`{R s67 rev-parse 'HEAD~2'}
+T=`{R s67 rev-parse 'HEAD^{tree}'}
+A=`{R s67 rev-parse HEAD:a}
+w=`{R s67 ls-tree --name-only HEAD}
+R s67 replace $P $PP
+R s67 replace -f $T $A
+R s67 config advice.graftFileDeprecated false
+echo $H $PP >$lz/srv/s67/.git/info/grafts
+mnt s67 >[2]/dev/null
+m=$lz/mnt/s67
+check 'A067 parent is the original' eq $P `{cat $m/HEAD/parent}
+check 'A067 tree is the original' eq 'a b c' `{ls $m/HEAD/tree | sed 's,.*/,,'}
+check 'A067 git sees the replacement' no eq $P `{R s67 rev-parse 'HEAD^'}
+check 'A067 git without replacements agrees' eq $"w `{ls $m/HEAD/tree | sed 's,.*/,,'}
+check 'A067 sametree' eval 'GIT_NO_REPLACE_OBJECTS=1 sametree s67 HEAD'
+rm -f /env/GIT_NO_REPLACE_OBJECTS
+check 'A067 parent by hash' eq 'a b' `{ls $m/object/$P/tree | sed 's,.*/,,'}
+umnt s67
+
+echo @@ A068 blob bytes are raw @@
+mkrepo s68
+commit s68 files a.txt 'line one' x.id 'id: $Id$' u.u16 `{bytes 'gr\303\274n'} r.r 'plain text'
+{
+	echo '*.txt eol=crlf'
+	echo '*.id ident'
+	echo '*.u16 working-tree-encoding=UTF-16'
+	echo '*.r filter=rot13'
+} >$lz/srv/s68/.gitattributes
+R s68 add .gitattributes
+R s68 commit -q -m attrs
+R s68 config filter.rot13.smudge 'tr a-z n-za-m'
+R s68 config filter.rot13.clean 'tr a-z n-za-m'
+R s68 config core.autocrlf true
+mkdir -p $lz/srv/s68/.git/info
+echo '* text eol=crlf' >$lz/srv/s68/.git/info/attributes
+mnt s68
+for(f in a.txt x.id u.u16 r.r .gitattributes)
+	check 'A068 '^$f^' raw' same $lz/mnt/s68/HEAD/tree/$f R s68 cat-file blob HEAD:$f
+check 'A068 no cr' no grep -s `{bytes '\r'} $lz/mnt/s68/HEAD/tree/a.txt
+check 'A068 literal $Id$' same $lz/mnt/s68/HEAD/tree/x.id echo 'id: $Id$'
+check 'A068 sizes' samelens s68 HEAD $lz/mnt/s68/HEAD/tree
+umnt s68
+
+undaemon
+killtree $hpid
+servers=()
+unmount $lz/httpd/www/s60
+finish

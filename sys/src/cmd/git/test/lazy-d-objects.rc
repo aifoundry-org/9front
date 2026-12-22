@@ -1,0 +1,377 @@
+#!/bin/rc
+# git/fs -r: blob contents, modes and symlinks (scenarios D001-D012,
+# from git-scm t6xxx-t9xxx)
+
+. ./lazyutil.rc
+
+tt=/usr/glenda/src/git-2.56.1/t/helper/test-tool
+tab='	'
+
+# bin word...: the bytes; words '#n' are the byte n
+fn bin {
+	awk 'BEGIN { for(i = 1; i < ARGC; i++) if(ARGV[i] ~ /^#[0-9]+$/) printf "%c", substr(ARGV[i], 2)+0; else printf "%s", ARGV[i] }' $* | tcs -f utf -t latin1
+}
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# missing name rev: the blobs git-scm misses in the cache
+fn missing {
+	G -C $lz/cache/$1 rev-list --objects --missing'=print' $2 | grep '^[?]' | sed 's/^.//'
+}
+
+# setref name msg tree [parent]: commits tree onto main
+fn setref {
+	_r=$1
+	_m=$2
+	_t=$3
+	shift 3
+	_p=()
+	for(_x in $*)
+		_p=($_p -p $_x)
+	_c=`{R $_r commit-tree $_p -m $_m $_t}
+	R $_r update-ref refs/heads/main $_c
+	echo $_c
+}
+
+# alive name: the mount still answers
+fn alive {
+	cat $lz/mnt/$1/ctl >/dev/null && ls $lz/mnt/$1/HEAD >/dev/null
+}
+
+# D001
+echo @@ blob:none and explicit blob wants @@
+mkrepo d1
+for(n in 1 2 3 4 5)
+	commit d1 $n file.$n 'This is file: '$n
+mnt d1
+m=$lz/mnt/d1
+cat $m/HEAD/msg >/dev/null
+check 'D001 commit fetch has no blobs' eq 5 `{missing d1 HEAD | wc -l}
+missing d1 HEAD | sort >$lz/got
+R d1 ls-tree HEAD | awk '{ print $3 }' | sort >$lz/want
+check 'D001 missing are the blobs' cmp $lz/want $lz/got
+check 'D001 explicit blob' same $m/HEAD/tree/file.3 echo 'This is file: 3'
+missing d1 HEAD >$lz/miss
+check 'D001 blob gone from missing' no grep -s `{R d1 rev-parse HEAD:file.3} $lz/miss
+check 'D001 others still missing' eq 4 `{missing d1 HEAD | wc -l}
+check 'D001 one fetch for it' eq 2 `{fetches d1}
+umnt d1
+
+# D002
+echo @@ same object at several paths @@
+mkrepo d2
+commit d2 x one frotz two/three frotz foo foo subdir/bar bar filt/subdir/bar bar filt/subdir/foo foo subdir/foo foo
+check 'D002 setup shares the tree' eq `{R d2 rev-parse HEAD:subdir} `{R d2 rev-parse HEAD:filt/subdir}
+mnt d2
+m=$lz/mnt/d2
+check 'D002 one' same $m/HEAD/tree/one echo frotz
+f=`{fetches d2}
+check 'D002 copy' same $m/HEAD/tree/two/three echo frotz
+check 'D002 copy not refetched' eq $f `{fetches d2}
+check 'D002 subdir/bar' same $m/HEAD/tree/subdir/bar echo bar
+f=`{fetches d2}
+check 'D002 filt/subdir/bar' same $m/HEAD/tree/filt/subdir/bar echo bar
+check 'D002 shared tree not refetched' eq $f `{fetches d2}
+umnt d2
+
+# D003
+echo @@ big directory, moved directory @@
+mkrepo d3
+mkdir -p $lz/srv/d3/dir/unchanged $lz/srv/d3/dir/subdir/tweaked
+for(i in `{seq 88})
+	echo content $i >$lz/srv/d3/dir/unchanged/file_$i
+for(i in a b c d e Makefile)
+	echo $i >$lz/srv/d3/dir/subdir/$i
+for(i in f g h Makefile)
+	echo tweaked $i >$lz/srv/d3/dir/subdir/tweaked/$i
+commit d3 O
+R d3 branch O
+R d3 checkout -q -b A
+R d3 mv dir folder
+commit d3 A top 'a change'
+R d3 checkout -q -b B-dir O
+commit d3 B dir/subdir/n1 n1 dir/subdir/n2 n2 dir/subdir/n3 n3
+R d3 checkout -q main
+mnt d3
+m=$lz/mnt/d3/branch/heads
+f=`{fetches d3}
+ls -lp $m/O/tree/dir/unchanged >$lz/ls
+check 'D003 88 files in one fetch' eq `{plus $f 1} `{fetches d3}
+check 'D003 listed 88' eq 88 `{wc -l <$lz/ls}
+R d3 ls-tree -l O:dir/unchanged | awk '{ print $5, $4 }' | sort >$lz/want
+awk '{ print $10, $6 }' $lz/ls | sort >$lz/got
+check 'D003 sizes are the blob sizes' cmp $lz/want $lz/got
+f=`{fetches d3}
+check 'D003 file_1' same $m/O/tree/dir/unchanged/file_1 echo content 1
+check 'D003 file_47' same $m/O/tree/dir/unchanged/file_47 echo content 47
+check 'D003 file_88' same $m/O/tree/dir/unchanged/file_88 echo content 88
+ls -l $m/A/tree/folder/unchanged >/dev/null
+check 'D003 cats and moved dir need no fetch' eq $f `{fetches d3}
+check 'D003 moved file_47' same $m/A/tree/folder/unchanged/file_47 echo content 47
+ls $m/B-dir/tree/dir/subdir >/dev/null
+check 'D003 subdir in one fetch' eq `{plus $f 1} `{fetches d3}
+for(i in n1 n2 n3 a e Makefile)
+	check 'D003 subdir/'^$i^' cached' cached d3 B-dir:dir/subdir/$i
+missing d3 B-dir >$lz/miss
+for(i in f g h Makefile)
+	check 'D003 tweaked/'^$i^' not fetched' grep -s `{R d3 rev-parse B-dir:dir/subdir/tweaked/$i} $lz/miss
+umnt d3
+
+# D004
+echo @@ empty tree @@
+mkrepo d4
+commit d4 one a a
+R d4 fast-import --quiet <<'!'
+reset refs/heads/J
+commit refs/heads/J
+committer C O Mitter <committer@example.com> 1112911993 -0700
+data <<EOF
+initialize J
+EOF
+
+!
+mnt d4
+m=$lz/mnt/d4
+f=`{fetches d4}
+check 'D004 empty tree lists nothing' eq '' `{ls $m/branch/heads/J/tree}
+check 'D004 msg' same $m/branch/heads/J/msg echo initialize J
+check 'D004 object/emptytree' eq '' `{ls $m/object/4b825dc642cb6eb9a060e54bf8d69288fbee4904}
+check 'D004 no fetch' eq $f `{fetches d4}
+umnt d4
+
+# D005
+echo @@ empty files @@
+mkrepo d5
+mkdir -p $lz/srv/d5/d
+touch $lz/srv/d5/empty $lz/srv/d5/d/empty2
+commit d5 e d/x x
+mnt d5
+m=$lz/mnt/d5/HEAD/tree
+check 'D005 length 0' eq 0 `{ls -l $m/empty | awk '{ print $6 }'}
+check 'D005 listing' eq 'empty2 x' `{ls -p $m/d}
+check 'D005 empty2 length 0' eq 0 `{ls -lp $m/d | awk '$10 == "empty2" { print $6 }'}
+check 'D005 reads nothing' eq 0 `{cat $m/empty | wc -c}
+check 'D005 not executable' no test -x $m/empty
+check 'D005 empty blob cached' G -C $lz/cache/d5 cat-file -e e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+umnt d5
+
+# D006
+echo @@ binary contents @@
+mkrepo d6
+bin binary '#0' file '#0' 'm[*]c' '#0' '*' '#195' '#166' '#0' '#195' '#176' '#10' >$lz/srv/d6/a
+if(test -x $tt)
+	$tt genrandom bin 100000 >$lz/srv/d6/big.bin
+if not
+	cp /bin/rc $lz/srv/d6/big.bin
+commit d6 bin
+mnt d6
+m=$lz/mnt/d6/HEAD/tree
+check 'D006 NUL bytes kept' same $m/a R d6 cat-file blob HEAD:a
+check 'D006 big binary' same $m/big.bin R d6 cat-file blob HEAD:big.bin
+check 'D006 length' eq `{R d6 cat-file -s HEAD:big.bin} `{ls -l $m/big.bin | awk '{ print $6 }'}
+check 'D006 length with NULs' eq `{R d6 cat-file -s HEAD:a} `{ls -l $m/a | awk '{ print $6 }'}
+umnt d6
+
+# D007
+echo @@ raw blobs whatever the attributes @@
+mkrepo d7
+bin testcase '#13' '#10' line2 '#13' '#10' >$lz/srv/d7/crlf
+commit d7 crlf
+bin '* text=auto eol=crlf' '#10' '*.c filter=rot13 diff=hex' '#10' >$lz/srv/d7/.gitattributes
+echo lf >$lz/srv/d7/lf.txt
+echo 'int x;' >$lz/srv/d7/a.c
+R d7 -c filter.rot13.clean'=cat' add .
+R d7 commit -q -m attrs
+mnt d7
+m=$lz/mnt/d7/HEAD/tree
+for(p in crlf lf.txt a.c .gitattributes)
+	check 'D007 '^$p^' as stored' same $m/$p R d7 cat-file blob HEAD:$p
+check 'D007 CR kept' eq 2 `{tr -cd '\015' <$m/crlf | wc -c}
+check 'D007 no CR added' eq 3 `{cat $m/lf.txt | wc -c}
+umnt d7
+
+# D008
+echo @@ big blob, server storage variants @@
+fn bigrepo {
+	mkrepo $1
+	if(test -x $tt)
+		$tt genrandom big 5242880 >$lz/srv/$1/big
+	if not
+		dd -if /dev/zero -of $lz/srv/$1/big -bs 1048576 -count 5 >[2]/dev/null
+	echo small >$lz/srv/$1/small
+}
+fn bigcheck {
+	mnt $1
+	_b=$lz/mnt/$1/HEAD/tree/big
+	_g=`{fetches $1}
+	check 'D008 '^$1^' length' eq 5242880 `{ls -l $_b | awk '{ print $6 }'}
+	check 'D008 '^$1^' sha1' eq `{R $1 cat-file blob HEAD:big | sha1sum | awk '{ print $1 }'} `{sha1sum $_b | awk '{ print $1 }'}
+	check 'D008 '^$1^' one fetch' eq `{plus $_g 1} `{fetches $1}
+	check 'D008 '^$1^' second read' same $_b R $1 cat-file blob HEAD:big
+	check 'D008 '^$1^' no refetch' eq `{plus $_g 1} `{fetches $1}
+	umnt $1
+	rm -rf $lz/srv/$1 $lz/cache/$1
+}
+bigrepo d8a
+R d8a -c core.bigFileThreshold'=1m' add -A
+R d8a commit -q -m big
+R d8a -c core.bigFileThreshold'=1m' repack -adq
+bigcheck d8a
+bigrepo d8b
+R d8b config core.compression 0
+R d8b add -A
+R d8b commit -q -m big
+R d8b repack -adq
+bigcheck d8b
+bigrepo d8c
+R d8c add -A
+R d8c commit -q -m big
+R d8c -c pack.compression'=9' repack -adfq
+bigcheck d8c
+bigrepo d8d
+R d8d add -A
+R d8d commit -q -m big
+check 'D008 d8d loose' test -f $lz/srv/d8d/.git/objects/^`{R d8d rev-parse HEAD:big | sed 's,^..,&/,'}
+bigcheck d8d
+
+# D009
+echo @@ modes through history @@
+mkrepo d9
+commit d9 c1 f x
+R d9 update-index --chmod'=+x' f
+R d9 commit -q -m c2
+echo y >$lz/srv/d9/f
+R d9 add f
+R d9 update-index --chmod'=+x' f
+R d9 commit -q -m c3
+check 'D009 setup: modes' eq '100755 100755 100644' `{for(c in HEAD 'HEAD^' HEAD~2) R d9 ls-tree $c f | awk '{ print $1 }'}
+mnt d9
+m=$lz/mnt/d9
+check 'D009 c3 executable' test -x $m/HEAD/tree/f
+check 'D009 c3 content' same $m/HEAD/tree/f echo y
+p=`{cat $m/HEAD/parent}
+f=`{fetches d9}
+check 'D009 c2 msg' same $m/object/$p/msg echo c2
+check 'D009 c2 one fetch' eq `{plus $f 1} `{fetches d9}
+check 'D009 c2 executable' test -x $m/object/$p/tree/f
+check 'D009 c2 content' same $m/object/$p/tree/f echo x
+p=`{cat $m/object/$p/parent}
+check 'D009 c1 not executable' no test -x $m/object/$p/tree/f
+check 'D009 c1 content' same $m/object/$p/tree/f echo x
+check 'D009 c1 is root' eq '' `{cat $m/object/$p/parent}
+f=`{fetches d9}
+check 'D009 c2 still executable' test -x $m/object/^`{R d9 rev-parse 'HEAD^'}^/tree/f
+check 'D009 revisit costs nothing' eq $f `{fetches d9}
+umnt d9
+
+# D010
+echo @@ dir, then file, then symlink @@
+mkrepo d10
+commit d10 c1 path/file 'A A A A A' path/elif 'B B B B B' bar/world hello
+rm -r $lz/srv/d10/path
+commit d10 c2 path 'A A A A A'
+rm $lz/srv/d10/path
+R d10 update-index --cacheinfo 120000,^`{echo -n bar | R d10 hash-object -w --stdin}^,path
+R d10 commit -q -m c3
+check 'D010 setup: path is a link' eq 120000 `{R d10 ls-tree HEAD path | awk '{ print $1 }'}
+mnt d10
+m=$lz/mnt/d10/object
+c3=`{R d10 rev-parse HEAD}
+c2=`{R d10 rev-parse 'HEAD^'}
+c1=`{R d10 rev-parse HEAD~2}
+check 'D010 c1 dir' test -d $m/$c1/tree/path
+check 'D010 c1 listing' eq 'elif file' `{ls -p $m/$c1/tree/path}
+check 'D010 c2 file' no test -d $m/$c2/tree/path
+check 'D010 c2 content' same $m/$c2/tree/path echo 'A A A A A'
+check 'D010 c3 link to dir' test -d $m/$c3/tree/path
+check 'D010 c3 listing' eq world `{ls -p $m/$c3/tree/path}
+check 'D010 c3 through link' same $m/$c3/tree/path/world echo hello
+check 'D010 c1 again' eq 'elif file' `{ls -p $m/$c1/tree/path}
+check 'D010 c2 again' same $m/$c2/tree/path echo 'A A A A A'
+alive d10
+umnt d10
+
+# D011
+echo @@ odd symlinks @@
+mkrepo d11
+fn link {
+	echo 120000 blob `{echo -n $2 | R d11 hash-object -w --stdin}^$tab^$1
+}
+x=`{echo xcontent | R d11 hash-object -w --stdin}
+d=`{echo 100644 blob $x^$tab^x | R d11 mktree}
+t=`{{
+	echo 040000 tree $d^$tab^d
+	echo 100644 blob $x^$tab^plain
+	link todir d
+	link dangling asdf
+	link abs /etc/passwd
+	link loop1 loop2
+	link loop2 loop1
+	link self self
+	link up ../..
+	link deep d/x
+} | R d11 mktree}
+setref d11 links $t >/dev/null
+mnt d11
+m=$lz/mnt/d11/HEAD/tree
+f=`{fetches d11}
+check 'D011 listing' eq 'abs d dangling deep loop1 loop2 plain self todir up' `{ls -p $m | sort}
+check 'D011 ls -l' eval 'ls -l '^$m^' >/dev/null'
+check 'D011 todir lists x' eq x `{ls -p $m/todir}
+check 'D011 todir/x' same $m/todir/x echo xcontent
+check 'D011 deep reads d/x' same $m/deep echo xcontent
+check 'D011 dangling: link text' same $m/dangling echo -n asdf
+check 'D011 abs does not escape' same $m/abs echo -n /etc/passwd
+for(l in loop1 loop2 self up)
+	check 'D011 '^$l^' reads' eval 'cat '^$m/$l^' >/dev/null'
+check 'D011 up does not escape' no test -d $m/up/n
+check 'D011 fetches bounded' eval 'test `{fetches d11} -le '^`{plus $f 3}
+alive d11
+check 'D011 alive' same $m/plain echo xcontent
+umnt d11
+
+# D011: a link to the empty path (cleanname makes it . in a
+# buffer of 1 byte, in walklink)
+echo @@ symlink to nothing @@
+mkrepo d11e
+x=`{echo xcontent | R d11e hash-object -w --stdin}
+e=`{R d11e hash-object -w --stdin </dev/null}
+t=`{{
+	echo 100644 blob $x^$tab^plain
+	echo 120000 blob $e^$tab^empty
+} | R d11e mktree}
+setref d11e empty $t >/dev/null
+mnt d11e
+m=$lz/mnt/d11e/HEAD/tree
+check 'D011 empty link listed' eq 'empty plain' `{ls -p $m}
+check 'D011 empty link: link text' same $m/empty echo -n
+check 'D011 empty link: alive' same $m/plain echo xcontent
+umnt d11e
+
+# D012
+echo @@ symlinked .gitmodules @@
+mkrepo d12
+c=`{echo '[submodule "x"] path = x url = ../x' | R d12 hash-object -w --stdin}
+tg=`{echo -n '[foo]bar=true' | R d12 hash-object -w --stdin}
+zw=`{awk 'BEGIN { printf ".%cgitmodules", 8204 }'}
+t=`{{
+	echo 100644 blob $c^$tab^'[foo]bar=true'
+	echo 120000 blob $tg^$tab^.gitmodules
+	echo 120000 blob $tg^$tab^$zw
+	echo 120000 blob $tg^$tab^.gitattributes
+} | R d12 mktree}
+setref d12 dots $t >/dev/null
+mnt d12
+m=$lz/mnt/d12/HEAD/tree
+R d12 -c core.quotepath'=false' ls-tree --name-only HEAD | sort >$lz/want
+ls -pQ $m | sort >$lz/got
+check 'D012 names' cmp $lz/want $lz/got
+check 'D012 .gitmodules resolves' same $m/.gitmodules R d12 cat-file blob $c
+check 'D012 .gitattributes resolves' same $m/.gitattributes R d12 cat-file blob $c
+check 'D012 zero-width joiner name' same $m/$zw R d12 cat-file blob $c
+check 'D012 bracket name' same $m/'[foo]bar=true' R d12 cat-file blob $c
+umnt d12
+
+finish

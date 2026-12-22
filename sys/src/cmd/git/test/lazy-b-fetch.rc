@@ -1,0 +1,254 @@
+#!/bin/rc
+# git/fs -r: what is fetched, and the cache as a partial clone
+# (scenarios B035-B041, after git-scm's t4067)
+
+. ./lazyutil.rc
+
+fn pf {
+	/bin/ape/sh -c 'printf "$@"' pf $*
+}
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+fn names {
+	ls -Q $1 | sed 's,.*/,,'
+}
+
+# packet tracing of what the server is asked
+cat >$lz/ssh <<'!'
+#!/bin/rc
+if(~ $1 -e)
+	shift 2
+shift
+echo $"* >>/n/lazy/ssh.log
+GIT_TRACE_PACKET=/n/lazy/trace
+exec rc -c $"*
+!
+
+# retrace: forget what was asked so far
+# (upload-pack may keep the trace open)
+fn retrace {
+	touch $lz/trace
+	_tl=`{wc -l <$lz/trace}
+}
+
+fn trace {
+	awk -v 'n='$_tl 'NR > n' $lz/trace
+}
+
+# wants: the objects asked for since retrace, sorted
+fn wants {
+	trace | grep 'upload-pack< want ' | awk '{ print $NF }' | sort
+}
+
+# hashes repo rev...: the object names, sorted
+fn hashes {
+	_r=$1
+	shift
+	for(_i)
+		R $_r rev-parse $_i
+	status=''
+}
+
+fn nfetch {
+	trace | grep -c 'upload-pack< command=fetch'
+}
+
+echo @@ one fetch for a directory @@
+# B035
+mkrepo batch
+commit batch one a a b b
+commit batch two c c d d
+mnt batch
+m=$lz/mnt/batch
+retrace
+f=`{fetches batch}
+ls -l $m/HEAD/tree >/dev/null
+check 'B035 one fetch' eq `{plus $f 1} `{fetches batch}
+check 'B035 one fetch command' eq 1 `{nfetch}
+w=`{hashes batch HEAD:a HEAD:b HEAD:c HEAD:d | sort}
+check 'B035 all four wanted' eq $"w `{wants}
+for(i in a b c d)
+	check 'B035 '^$i same $m/HEAD/tree/$i echo $i
+check 'B035 reads cost nothing' eq `{plus $f 1} `{fetches batch}
+umnt batch
+
+echo @@ same blobs not fetched again @@
+# B036
+mkrepo same
+commit same c1 a a b 'b
+b
+b
+b
+b'
+c1=`{R same rev-parse HEAD}
+R same mv b c
+commit same c2 a another-a
+mnt same
+m=$lz/mnt/same
+ls -l $m/object/$c1/tree >/dev/null
+retrace
+f=`{fetches same}
+ls -l $m/HEAD/tree >/dev/null
+check 'B036 one fetch' eq `{plus $f 1} `{fetches same}
+check 'B036 only another-a wanted' eq `{R same rev-parse HEAD:a} `{wants}
+check 'B036 renamed reads b' same $m/HEAD/tree/c R same cat-file blob $c1^:b
+check 'B036 at no cost' eq `{plus $f 1} `{fetches same}
+umnt same
+
+echo @@ removed and added files @@
+# B037
+mkrepo queue
+for(l in a c e g i p)
+	echo $l >$lz/srv/queue/$l
+R queue add .
+R queue commit -q -m c1
+c1=`{R queue rev-parse HEAD}
+R queue rm -q a e
+for(l in b d f)
+	echo $l$l >$lz/srv/queue/$l
+echo ii >$lz/srv/queue/i
+commit queue c2
+mnt queue
+m=$lz/mnt/queue
+ls $m/object/$c1/tree >/dev/null
+retrace
+check 'B037 listing' eq 'b c d f g i p' `{names $m/HEAD/tree}
+w=`{hashes queue HEAD:b HEAD:d HEAD:f HEAD:i | sort}
+check 'B037 only the new ones wanted' eq $"w `{wants}
+check 'B037 one fetch' eq 1 `{nfetch}
+for(l in b d f)
+	check 'B037 '^$l same $m/HEAD/tree/$l echo $l$l
+check 'B037 c kept' same $m/HEAD/tree/c echo c
+umnt queue
+
+echo @@ prefetch @@
+# B038
+mkrepo pre
+mkdir $lz/srv/pre/bar
+echo xyz >$lz/srv/pre/foo
+seq -f 'line %g' 1 100 >$lz/srv/pre/bar/baz
+R pre add .
+R pre commit -q -m c1
+echo xyzz >$lz/srv/pre/foo
+seq -f 'line %g' 90 190 >$lz/srv/pre/bar/baz
+R pre commit -q -a -m c2
+mnt pre
+m=$lz/mnt/pre
+retrace
+f=`{fetches pre}
+echo prefetch HEAD/tree/bar >$m/ctl
+check 'B038 prefetch is one fetch' eq `{plus $f 1} `{fetches pre}
+check 'B038 only baz wanted' eq `{R pre rev-parse HEAD:bar/baz} `{wants}
+check 'B038 baz' same $m/HEAD/tree/bar/baz R pre cat-file blob HEAD:bar/baz
+check 'B038 baz at no cost' eq `{plus $f 1} `{fetches pre}
+check 'B038 foo' same $m/HEAD/tree/foo echo xyzz
+check 'B038 foo one fetch' eq `{plus $f 2} `{fetches pre}
+t=`{R pre rev-parse 'HEAD~1:bar'}
+f=`{fetches pre}
+echo prefetch object/$t >$m/ctl
+check 'B038 prefetch of a tree by name' cached pre 'HEAD~1:bar/baz'
+check 'B038 at most 2 fetches' eval 'test `{fetches pre} -le `{plus $f 2}'
+check 'B038 old foo not fetched' no cached pre 'HEAD~1:foo'
+check 'B038 old baz at no cost' same $m/object/$t/baz R pre cat-file blob 'HEAD~1:bar/baz'
+f=`{fetches pre}
+c1=`{R pre rev-parse 'HEAD~1'}
+echo prefetch object/$c1 >$m/ctl
+check 'B038 prefetch of a commit' cached pre 'HEAD~1:foo'
+check 'B038 old foo' same $m/object/$c1/tree/foo echo xyz
+check 'B038 prefetch of a commit costs 2' eq `{plus $f 2} `{fetches pre}
+check 'B038 bad prefetch fails' no eval 'echo prefetch HEAD/tree/nope >$m/ctl'
+check 'B038 survives' nonempty `{ctl pre fetches}
+umnt pre
+
+echo @@ the cache as a partial clone @@
+# B039
+mkrepo pc
+commit pc one a a b b
+commit pc two c c d d
+pf '\0' >$lz/srv/pc/binary
+commit pc three
+mnt pc
+m=$lz/mnt/pc
+cat $m/HEAD/tree/a $m/HEAD/tree/c >/dev/null
+umnt pc
+cd $lz/cache/pc
+check 'B039 fetched blob offline' eval 'GIT_NO_LAZY_FETCH=1 G cat-file -p HEAD:a | grep -s ''^a$'''
+G rev-list --objects --missing'=print' HEAD | grep '^[?]' | sed 's/^[?]//' | sort >$lz/got
+w=`{hashes pc HEAD:b HEAD:d HEAD:binary | sort}
+check 'B039 missing are the unread blobs' eq $"w `{cat $lz/got}
+check 'B039 fsck' G fsck --no-progress
+check 'B039 exclude-promisor-objects' eval 'G rev-list --exclude-promisor-objects --all >/dev/null'
+# an ssh for git-scm, which passes options
+cat >$lz/ssh2 <<'!'
+#!/bin/rc
+while(~ $1 -*)
+	shift 2
+shift
+exec rc -c $"*
+!
+chmod +x $lz/ssh2
+check 'B039 git-scm fetches lazily' eval '@{GIT_SSH=$lz/ssh2; GIT_SSH_VARIANT=ssh; G cat-file blob HEAD:binary >$lz/got}'
+check 'B039 binary from git-scm' same $lz/got R pc cat-file blob HEAD:binary
+cd /sys/src/cmd/git/test
+mnt pc
+check 'B039 git/fs sees what git-scm fetched' same $m/HEAD/tree/binary R pc cat-file blob HEAD:binary
+umnt pc
+
+echo @@ walking history @@
+# B040
+mkrepo hist
+R hist fast-import --quiet </usr/glenda/src/git-2.56.1/t/t4211/history.export
+R hist symbolic-ref HEAD refs/heads/main
+mnt hist
+m=$lz/mnt/hist
+fn hwalk {
+	_c=`{cat $m/branch/heads/main/hash}
+	while(! ~ $#_c 0){
+		echo $_c
+		cat $m/object/$_c/msg
+		_c=`{sed 1q $m/object/$_c/parent}
+	}
+}
+hpath=`{R hist rev-list --first-parent main}
+tips=`{R hist for-each-ref --format'=%(objectname)'}
+n=0
+for(c in $hpath)
+	if(! ~ $c $tips)
+		n=`{plus $n 1}
+f=`{fetches hist}
+hwalk >$lz/walk1
+check 'B040 one fetch a new commit' eq `{plus $f $n} `{fetches hist}
+check 'B040 walked the path' eq $"hpath `{grep '^[0-9a-f]+$' $lz/walk1 | grep -v '^[0-9]+$'}
+f=`{fetches hist}
+hwalk >$lz/walk2
+check 'B040 again at no cost' eq $f `{fetches hist}
+check 'B040 same walk' cmp $lz/walk1 $lz/walk2
+umnt hist
+mv $lz/srv/hist $lz/srv/hist.gone
+mnt hist
+hwalk >$lz/walk3
+check 'B040 offline walk' cmp $lz/walk1 $lz/walk3
+check 'B040 unread blob offline' no cat $m/branch/heads/main/tree/a.c
+check 'B040 survives' nonempty `{ctl hist error}
+umnt hist
+mv $lz/srv/hist.gone $lz/srv/hist
+
+echo @@ alternates @@
+# B041
+mkrepo alt0
+commit alt0 old o old
+G clone -q --shared $lz/srv/alt0 $lz/srv/alt
+R alt config uploadpack.allowFilter true
+commit alt new n new
+check 'B041 server uses alternates' test -s $lz/srv/alt/.git/objects/info/alternates
+mnt alt
+m=$lz/mnt/alt
+check 'B041 new' same $m/HEAD/tree/n echo new
+check 'B041 old from the alternate' same $m/object/`{cat $m/HEAD/parent}^/tree/o echo old
+check 'B041 as git' sametree alt HEAD
+umnt alt
+
+finish

@@ -1,0 +1,274 @@
+#!/bin/rc
+# git/fs -r: the cache as a partial clone, used by git-scm too
+# (scenarios D052-D059, from git-scm t6xxx-t9xxx)
+
+. ./lazyutil.rc
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# missing name rev: the objects git-scm misses in the cache
+fn missing {
+	G -C $lz/cache/$1 rev-list --objects --missing'=print' $2 | grep '^[?]' | sed 's/^.//'
+}
+
+# blobs name rev path...: the ids of the blobs at the paths
+fn blobs {
+	_r=$1
+	_v=$2
+	shift 2
+	for(_p in $*)
+		R $_r rev-parse $_v:$_p
+}
+
+# ssh for git-scm in the cache: it fetches what it misses
+cat >$lz/gssh <<'!'
+#!/bin/rc
+while(~ $1 -*){
+	if(~ $1 -o -p -l)
+		shift
+	shift
+}
+shift
+echo $"* >>/n/lazy/ssh.log
+exec rc -c $"*
+!
+chmod +x $lz/gssh
+
+# filled name: 3 directories of 5 files, 3 commits
+fn filled {
+	mkrepo $1
+	for(c in 1 2 3){
+		for(d in d1 d2 d3)
+			for(f in 1 2 3 4 5){
+				mkdir -p $lz/srv/$1/$d
+				echo $c $d $f >$lz/srv/$1/$d/f$f
+			}
+		commit $1 c$c
+	}
+}
+
+# D052
+echo @@ the cache is a partial clone @@
+filled d52
+mnt d52
+m=$lz/mnt/d52/HEAD/tree
+cat $m/d1/f1 $m/d2/f3 >/dev/null
+ls $m/d3 >/dev/null
+umnt d52
+c=$lz/cache/d52
+for(p in `{ls $c/.git/objects/pack/*.pack})
+	check 'D052 promisor beside '^`{basename $p} test -f `{echo $p | sed 's/\.pack$/.promisor/'}
+check 'D052 config promisor' eq true `{G -C $c config remote.origin.promisor}
+check 'D052 config filter' eq blob:none `{G -C $c config remote.origin.partialclonefilter}
+check 'D052 fsck' G -C $c fsck --no-progress
+blobs d52 HEAD d1/f2 d1/f3 d1/f4 d1/f5 d2/f1 d2/f2 d2/f4 d2/f5 | sort >$lz/want
+missing d52 HEAD | sort >$lz/got
+check 'D052 missing are the unread blobs' cmp $lz/want $lz/got
+rm -f $lz/ssh.log
+check 'D052 read blob' same <{G -C $c cat-file -p HEAD:d1/f1} echo 3 d1 1
+check 'D052 read blob without the network' no test -s $lz/ssh.log
+GIT_SSH=$lz/gssh GIT_SSH_VARIANT=ssh {
+	check 'D052 git fetches what is missing' same <{G -C $c cat-file -p HEAD:d1/f2} echo 3 d1 2
+}
+check 'D052 through the remote' grep -s upload-pack $lz/ssh.log
+check 'D052 fsck after git fetched' G -C $c fsck --no-progress
+mnt d52
+check 'D052 restart' same $m/d1/f2 echo 3 d1 2
+check 'D052 restart: unread' same $m/d2/f2 echo 3 d2 2
+check 'D052 tree' sametree d52 HEAD
+umnt d52
+
+# D053
+echo @@ gc of the cache, offline @@
+fn gcd {
+	_n=$1
+	shift
+	filled $_n
+	mnt $_n
+	_m=$lz/mnt/$_n/HEAD/tree
+	cat $_m/d1/f1 $_m/d2/f3 >/dev/null
+	umnt $_n
+	G -C $lz/cache/$_n $* >/dev/null >[2=1]
+	check 'D053 '^$_n^' fsck after '^$1 G -C $lz/cache/$_n fsck --no-progress
+	mv $lz/srv/$_n $lz/srv/$_n.gone
+	mnt $_n >[2]/dev/null
+	check 'D053 '^$_n^' file' same $_m/d1/f1 echo 3 d1 1
+	check 'D053 '^$_n^' other file' same $_m/d2/f3 echo 3 d2 3
+	check 'D053 '^$_n^' branch' same $lz/mnt/$_n/branch/heads/main/msg echo c3
+	check 'D053 '^$_n^' no fetch' eq 0 `{fetches $_n}
+	check 'D053 '^$_n^' unread is an error' no cat $_m/d3/f5
+	check 'D053 '^$_n^' alive' eval 'cat '^$lz/mnt/$_n/ctl^' >/dev/null'
+	umnt $_n
+	mv $lz/srv/$_n.gone $lz/srv/$_n
+}
+gcd d53a gc -q --prune'=now'
+gcd d53b repack -a -d -q
+
+# D054
+echo @@ a dropped blob is fetched again @@
+mkrepo d54
+if(test -x /usr/glenda/src/git-2.56.1/t/helper/test-tool)
+	/usr/glenda/src/git-2.56.1/t/helper/test-tool genrandom big 204800 >$lz/srv/d54/big
+if not
+	dd -if /dev/zero -of $lz/srv/d54/big -bs 1024 -count 200 >[2]/dev/null
+commit d54 big small small
+mnt d54
+check 'D054 big' same $lz/mnt/d54/HEAD/tree/big R d54 cat-file blob HEAD:big
+check 'D054 small' same $lz/mnt/d54/HEAD/tree/small echo small
+umnt d54
+G -C $lz/cache/d54 repack -a -d -q --filter'=blob:limit=1k' --drop-filtered >[2=1]
+check 'D054 setup: dropped' no G -C $lz/cache/d54 cat-file -e `{R d54 rev-parse HEAD:big}
+mnt d54
+f=`{fetches d54}
+check 'D054 fetched again' same $lz/mnt/d54/HEAD/tree/big R d54 cat-file blob HEAD:big
+check 'D054 one fetch' eq `{plus $f 1} `{fetches d54}
+check 'D054 small kept' cached d54 HEAD:small
+umnt d54
+
+# D055
+echo @@ server without filters @@
+mkrepo d55
+for(i in `{seq 10})
+	echo one $i >$lz/srv/d55/f$i
+commit d55 one
+commit d55 two f1 two old old
+R d55 config uploadpack.allowFilter false
+mnt d55
+m=$lz/mnt/d55
+check 'D055 listing' eq 'f1 f10 f2 f3 f4 f5 f6 f7 f8 f9 old' `{ls -p $m/HEAD/tree}
+check 'D055 file' same $m/HEAD/tree/f1 echo two
+check 'D055 blobs came with the commit' eq 1 `{fetches d55}
+f=`{fetches d55}
+p=`{cat $m/HEAD/parent}
+check 'D055 parent' same $m/object/$p/tree/f1 echo one 1
+check 'D055 parent in one fetch' eq `{plus $f 1} `{fetches d55}
+check 'D055 ctl' eval 'cat '^$m/ctl^' >/dev/null'
+check 'D055 tree' sametree d55 HEAD
+check 'D055 fsck' G -C $lz/cache/d55 fsck --no-progress
+umnt d55
+
+# D056
+echo @@ server storage layouts @@
+fn layout {
+	mkrepo $1
+	commit $1 c1 a 1 d/b 1
+	if(~ $2 keep){
+		R $1 repack -adq
+		touch `{ls $lz/srv/$1/.git/objects/pack/*.pack | sed 's/\.pack$/.keep/'}
+	}
+	commit $1 c2 a 2 d/c 2
+	commit $1 c3 a 3 d/b 3 e/f 3
+	switch($2){
+	case bitmap
+		R $1 repack -adbq
+	case midx
+		R $1 repack -dq
+		R $1 multi-pack-index write --bitmap
+	case keep
+		R $1 repack -adq
+	case geometric
+		R $1 repack -dq
+		R $1 repack --geometric'=2' -dq
+	}
+}
+fn lwalk {
+	_m=$lz/mnt/$1
+	ls -p $_m/HEAD/tree
+	cat $_m/HEAD/tree/a $_m/HEAD/tree/d/b $_m/HEAD/tree/e/f
+	_p=`{cat $_m/HEAD/parent}
+	cat $_m/object/$_p/msg $_m/object/$_p/tree/d/c
+	_p=`{cat $_m/object/$_p/parent}
+	cat $_m/object/$_p/msg $_m/object/$_p/tree/d/b
+	fetches $1
+}
+layout d56 plain
+mnt d56
+lwalk d56 >$lz/walk.plain
+umnt d56
+for(v in bitmap midx keep geometric){
+	layout d56$v $v
+	mnt d56$v
+	check 'D056 '^$v same $lz/walk.plain lwalk d56$v
+	umnt d56$v
+}
+G init -q $lz/srv/d56alt
+R d56alt config uploadpack.allowFilter true
+echo $lz/srv/d56/.git/objects >$lz/srv/d56alt/.git/objects/info/alternates
+R d56alt update-ref refs/heads/main `{R d56 rev-parse main}
+R d56alt symbolic-ref HEAD refs/heads/main
+mnt d56alt
+check 'D056 alternates' same $lz/walk.plain lwalk d56alt
+umnt d56alt
+
+# D057
+echo @@ prefetch @@
+mkrepo d57
+commit d57 r3 sparse1 s1 sparse2 s2 dir1/sparse1 ds1 dir1/sparse2 ds2 pattern p
+mnt d57
+m=$lz/mnt/d57
+f=`{fetches d57}
+echo prefetch HEAD/tree/dir1 >$m/ctl
+check 'D057 dir1 in one fetch' eq `{plus $f 1} `{fetches d57}
+blobs d57 HEAD sparse1 sparse2 pattern | sort >$lz/want
+missing d57 HEAD | sort >$lz/got
+check 'D057 missing: the top files' cmp $lz/want $lz/got
+echo prefetch HEAD >$m/ctl
+check 'D057 HEAD in one fetch' eq `{plus $f 2} `{fetches d57}
+check 'D057 nothing missing' eq '' `{missing d57 HEAD}
+check 'D057 tree' sametree d57 HEAD
+check 'D057 reads need no fetch' eq `{plus $f 2} `{fetches d57}
+check 'D057 bad path' no eval 'echo prefetch HEAD/tree/nonexistent >'^$m/ctl
+check 'D057 alive' same $m/HEAD/tree/pattern echo p
+umnt d57
+
+# D058
+echo @@ du over the mount @@
+mkrepo d58
+for(d in . a b c c/d){
+	mkdir -p $lz/srv/d58/$d
+	for(i in 1 2 3 4)
+		awk -v 'n='$i -v 'd='$d 'BEGIN { for(i = 0; i < n*37 + length(d)*5; i++) printf "x"; print "" }' >$lz/srv/d58/$d/f$i
+}
+commit d58 du
+mnt d58
+m=$lz/mnt/d58
+f=`{fetches d58}
+@{cd $m/HEAD/tree && du -n .} | awk '{ sub(/^\.\//, "", $2); print $2, $1 }' | sort >$lz/got
+R d58 ls-tree -r -l HEAD | awk '{ print $5, $4 }' | sort >$lz/want
+grep -v '^(\.|a|b|c|c/d) ' $lz/got >$lz/got.f
+check 'D058 sizes' cmp $lz/want $lz/got.f
+check 'D058 one fetch per directory' eval 'test `{fetches d58} -le '^`{plus $f 5}
+f=`{fetches d58}
+du -a $m/HEAD/tree >/dev/null
+check 'D058 second du' eq $f `{fetches d58}
+check 'D058 tree' sametree d58 HEAD
+umnt d58
+
+# D059
+echo @@ git gc while serving @@
+mkrepo d59
+for(d in `{seq 10})
+	for(i in `{seq 20}){
+		mkdir -p $lz/srv/d59/d$d
+		echo $d $i >$lz/srv/d59/d$d/f$i
+	}
+commit d59 many
+mnt d59
+m=$lz/mnt/d59
+cat $m/HEAD/tree/d1/f1 >/dev/null
+{
+	for(i in 1 2 3)
+		du -a $m/HEAD/tree >/dev/null >[2]$lz/du.err
+} &
+G -C $lz/cache/d59 gc -q >[2=1]
+wait
+check 'D059 no read errors' no test -s $lz/du.err
+sed 5q $lz/du.err
+check 'D059 alive' eval 'cat '^$m/ctl^' >/dev/null'
+check 'D059 contents' sametree d59 HEAD
+check 'D059 fsck' G -C $lz/cache/d59 fsck --no-progress
+umnt d59
+
+finish

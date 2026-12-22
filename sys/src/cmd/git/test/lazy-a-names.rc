@@ -1,0 +1,214 @@
+#!/bin/rc
+# git/fs -r: path names (scenarios A030-A035)
+# Names are bytes; names Plan 9 cannot represent (control
+# characters) are left out, as gitfs(4) says.
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+# ent name path content: adds a file to the index of srv name;
+# path may be C-quoted, as git update-index --index-info takes it
+fn ent {
+	_h=`{echo $3 | R $1 hash-object -w --stdin}
+	echo '100644 '^$_h^'	'^$2 | R $1 update-index --add --index-info
+}
+
+# names dir: the names in dir, in directory order
+fn names {
+	ls -nQ $1 | sed 's,.*/,,'
+}
+
+# gitnames name rev: the names of a tree, in git's order
+fn gitnames {
+	R $1 ls-tree -z --name-only $2 | tr '\000' '\012'
+}
+
+# ok name path content: path reads as content
+fn reads {
+	same $1 echo $2
+}
+
+echo @@ A030 spaces, quotes, dashes, globs @@
+mkrepo s30
+ent s30 'just space' 1
+ent s30 '"Name\""' 2
+ent s30 '"back\\slash"' 3
+ent s30 '-foo' 4
+ent s30 '--' 5
+ent s30 '-' 6
+ent s30 'a[a]/three' 7
+ent s30 'a/one' 8
+ent s30 'aa/two' 9
+ent s30 '*' 10
+ent s30 '?' 11
+ent s30 '''quote''' 12
+ent s30 'semi;colon' 13
+R s30 commit -q -m funny
+mnt s30
+m=$lz/mnt/s30/HEAD/tree
+names $m >$lz/got
+check 'A030 names' same $lz/got gitnames s30 HEAD
+check 'A030 just space' reads $m/'just space' 1
+check 'A030 Name"' reads $m/'Name"' 2
+check 'A030 back\slash' reads $m/'back\slash' 3
+check 'A030 -foo' reads $m/-foo 4
+check 'A030 --' reads $m/-- 5
+check 'A030 -' reads $m/- 6
+check 'A030 a[a]/three' reads $m/'a[a]/three' 7
+check 'A030 a/one' reads $m/a/one 8
+check 'A030 aa/two' reads $m/aa/two 9
+check 'A030 *' reads $m/'*' 10
+check 'A030 ?' reads $m/'?' 11
+check 'A030 quote' reads $m/'''quote''' 12
+check 'A030 semicolon' reads $m/'semi;colon' 13
+# sametree of lazyutil.rc cannot quote these names
+umnt s30
+
+echo @@ A031 control characters in names @@
+mkrepo s31
+ent s31 'Name' plain
+ent s31 'With SP in it' sp
+ent s31 '"Name and a\nLF"' lf
+ent s31 '"Name and an\tHT"' ht
+ent s31 '"\346\277\261\351\207\216\t\347\264\224"' cjkht
+ent s31 '"\346\277\261\351\207\216\n\347\264\224"' cjklf
+ent s31 '"del\177"' del
+ent s31 '"esc\033[1m"' esc
+ent s31 '"\346\277\261\351\207\216/file"' cjkdir
+R s31 commit -q -m control
+mnt s31
+m=$lz/mnt/s31/HEAD/tree
+check 'A031 alive' alive s31
+names $m >$lz/got
+bytes 'Name\nWith SP in it\n\346\277\261\351\207\216\n' >$lz/want
+check 'A031 representable names listed' cmp $lz/got $lz/want
+check 'A031 Name' reads $m/Name plain
+check 'A031 With SP in it' reads $m/'With SP in it' sp
+check 'A031 cjk dir' reads $m/`{bytes '\346\277\261\351\207\216'}^/file cjkdir
+check 'A031 tab name not walkable' no test -f $m/`{bytes 'Name and an\tHT'}
+check 'A031 alive after' alive s31
+umnt s31
+
+echo @@ A032 UTF-8 names @@
+mkrepo s32
+ent s32 '"\303\244"' nfc
+ent s32 '"a\314\210"' nfd
+ent s32 CamelCase upper
+ent s32 camelcase lower
+ent s32 '"\346\277\261\351\207\216/file"' cjk
+ent s32 '".\305\207it"' ncaron
+ent s32 '".gi\342\200\214t"' zwnj
+R s32 commit -q -m utf
+mnt s32
+m=$lz/mnt/s32/HEAD/tree
+names $m | sort >$lz/got
+gitnames s32 HEAD | sort >$lz/want
+check 'A032 names are bytes' cmp $lz/got $lz/want
+check 'A032 seven names' eq 7 `{wc -l <$lz/got}
+check 'A032 nfc' reads $m/`{bytes '\303\244'} nfc
+check 'A032 nfd' reads $m/`{bytes 'a\314\210'} nfd
+check 'A032 CamelCase' reads $m/CamelCase upper
+check 'A032 camelcase' reads $m/camelcase lower
+check 'A032 cjk' reads $m/`{bytes '\346\277\261\351\207\216'}^/file cjk
+check 'A032 .Nit' reads $m/`{bytes '.\305\207it'} ncaron
+check 'A032 zwnj' reads $m/`{bytes '.gi\342\200\214t'} zwnj
+check 'A032 tree' sametree s32 HEAD
+umnt s32
+
+echo @@ A033 long names and deep paths @@
+mkrepo s33
+fn rep {
+	awk 'BEGIN { for(i = 0; i < '$1'; i++) printf "%s", "'$2'"; printf "\n" }'
+}
+n255=`{rep 255 n}
+n4097=`{rep 4096 a}^q
+n8194a=`{rep 8192 f}^_a
+n8194z=`{rep 8192 f}^_z
+deep=`{rep 100 d/}^leaf
+ent s33 $n255 n255
+ent s33 short short
+ent s33 mid/$n4097 n4097
+ent s33 long/$n8194a frotz
+ent s33 long/$n8194z nitfol
+ent s33 $deep deep
+R s33 commit -q -m long
+mnt s33
+m=$lz/mnt/s33/HEAD/tree
+check 'A033 255 bytes' reads $m/$n255 n255
+check 'A033 short' reads $m/short short
+check 'A033 listing' eq 'd long mid '^$n255^' short' `{names $m}
+check 'A033 4097 bytes listed' eq 4097 `{ls -Q $m/mid | sed 's,.*/,,' | awk '{print length($0)}'}
+check 'A033 4097 bytes' reads $m/mid/$n4097 n4097
+check 'A033 deep leaf' reads $m/$deep deep
+check 'A033 deep du' eval 'du -a $m/d | grep -s leaf'
+check 'A033 8194 bytes _a' reads $m/long/$n8194a frotz
+check 'A033 8194 bytes _z' reads $m/long/$n8194z nitfol
+ls -Q $m/long >$lz/got >[2]/dev/null
+check 'A033 8194 bytes listed or error' alive s33
+check 'A033 alive' reads $m/short short
+umnt s33
+
+echo @@ A034 file and directory sort order @@
+mkrepo s34
+for(f in a- a.b a0 a'=' x x.1 x.1.2)
+	ent s34 $f $f
+ent s34 a/x ax
+ent s34 ab/y aby
+ent s34 x.1.2.d/z z
+R s34 commit -q -m order
+h=`{R s34 rev-parse HEAD:x}
+t=`{R s34 rev-parse HEAD:a}
+dt=`{bytes '100644 x\0'^`{oct $h}^'100644 x.1\0'^`{oct $h}^'40000 x\0'^`{oct $t} | lit s34 tree}
+R s34 update-ref refs/heads/dup `{echo dup | R s34 commit-tree $dt}
+mnt s34
+m=$lz/mnt/s34/HEAD/tree
+names $m >$lz/got
+check 'A034 order as git' same $lz/got gitnames s34 HEAD
+for(f in a- a.b a0 a'=' x x.1 x.1.2)
+	check 'A034 '^$f reads $m/$f $f
+check 'A034 a/x' reads $m/a/x ax
+check 'A034 ab/y' reads $m/ab/y aby
+check 'A034 x.1.2.d/z' reads $m/x.1.2.d/z z
+names $lz/mnt/s34/branch/heads/dup/tree >$lz/got
+check 'A034 duplicate names listed' same $lz/got gitnames s34 dup
+check 'A034 x.1 in dup tree' reads $lz/mnt/s34/branch/heads/dup/tree/x.1 x
+check 'A034 alive' alive s34
+umnt s34
+
+echo @@ A035 dot names and reserved-looking names @@
+mkrepo s35
+ent s35 .gitignore ign
+ent s35 .hidden hid
+ent s35 ... dots
+R s35 commit -q -m dots
+b=`{echo gitfile | R s35 hash-object -w --stdin}
+sub=`{R s35 rev-parse 'HEAD^{tree}'}
+ct=`{{
+	echo '100644 blob '^$b^'	.git'
+	echo '040000 tree '^$sub^'	.GIT'
+	echo '100644 blob '^$b^'	git~1'
+	echo '100644 blob '^$b^'	.git.'
+	echo '100644 blob '^$b^'	.git\foobar'
+} | R s35 mktree}
+R s35 update-ref refs/heads/confusing `{echo confusing | R s35 commit-tree $ct}
+mnt s35
+m=$lz/mnt/s35
+g=$lz/cache/s35/.git
+cat $g/config $g/HEAD | sha1sum >$lz/before
+check 'A035 dot files' sametree s35 HEAD
+check 'A035 ...' reads $m/HEAD/tree/... dots
+names $m/branch/heads/confusing/tree | sort >$lz/got
+# git will not check out a .git, so it is not served
+gitnames s35 confusing | grep -v '^\.git$' | sort >$lz/want
+check 'A035 confusing names listed' cmp $lz/got $lz/want
+check 'A035 no .git' no test -e $m/branch/heads/confusing/tree/.git
+check 'A035 .GIT' reads $m/branch/heads/confusing/tree/.GIT/.hidden hid
+check 'A035 git~1' reads $m/branch/heads/confusing/tree/git~1 gitfile
+check 'A035 .git.' reads $m/branch/heads/confusing/tree/.git. gitfile
+check 'A035 .git\foobar' reads $m/branch/heads/confusing/tree/'.git\foobar' gitfile
+cat $g/config $g/HEAD | sha1sum >$lz/after
+check 'A035 cache untouched' cmp $lz/before $lz/after
+check 'A035 alive' alive s35
+umnt s35
+
+finish

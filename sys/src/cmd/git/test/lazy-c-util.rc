@@ -1,0 +1,333 @@
+# Helpers of the lazy-c-*.rc tests (scenarios C001-C092 from
+# git-scm's t5*), loaded after lazyutil.rc.
+
+# srv name: a repository to serve, which allows filters and
+# wants of any object
+fn srv {
+	mkrepo $1
+	R $1 config uploadpack.allowAnySHA1InWant true
+}
+
+# delta name n cmd...: cmd, run with its output discarded,
+# makes n fetches
+fn delta {
+	_dn=$1
+	_dw=$2
+	shift 2
+	_db=`{fetches $_dn}
+	$* >/dev/null >[2]/dev/null
+	eq $_dw `{echo `{fetches $_dn} - $_db | hoc}
+}
+
+# dwants name n cmd...: cmd asks for n objects
+fn dwants {
+	_dn=$1
+	_dw=$2
+	shift 2
+	_db=`{ctl $_dn wants}
+	$* >/dev/null >[2]/dev/null
+	eq $_dw `{echo `{ctl $_dn wants} - $_db | hoc}
+}
+
+# atmost n got: got is at most n
+fn atmost {
+	if(test $2 -le $1)
+		status=''
+	if not{
+		echo '	got' $2 want at most $1
+		status=more
+	}
+}
+
+# alive name: the file server answers and still reads what it has
+fn alive {
+	grep -s '^remote ' $lz/mnt/$1/ctl && ls $lz/mnt/$1/branch >/dev/null
+}
+
+# nopartial name: no pack is left half made in the cache
+fn nopartial {
+	_p=$lz/cache/$1/.git/objects/pack
+	if(ls $_p | grep -s '/fs\.'){
+		ls $_p
+		status=partial
+	}
+	if not
+		status=''
+}
+
+# fsck name [flag...]: git-scm accepts the cache
+fn fsck {
+	_n=$1
+	shift
+	G -C $lz/cache/$_n fsck --no-progress $* >$lz/fsck.out >[2=1]
+	_st=$status
+	if(! ~ $_st ''){
+		cat $lz/fsck.out
+		status=$_st
+	}
+	if not
+		status=''
+}
+
+# fresh name: an empty cache for name
+fn fresh {
+	rm -rf $lz/cache/$1
+	mkdir -p $lz/cache/$1
+}
+
+# quiet cmd...: cmd without its errors
+fn quiet {
+	$* >[2]/dev/null
+}
+
+# A second gitwire whose ssh can replay canned responses.
+# A connection n (counted from 1 since the last creset) is
+# served by git-upload-pack, one request at a time, and each
+# response i (0 is the capability advertisement) is recorded
+# in $lz/cap/n/i, unless $lz/canned/n/i exists: then that file
+# is sent instead (after the request is read).  With
+# $lz/canned/n/end.i the connection ends after response i, and
+# with stall.i it stays open without a word; hook.i is run
+# before response i.  The repository
+# is seen in the namespace $lz/namespace names, if there is one,
+# and with $lz/tracing, the packets go to $lz/trace.
+cat >$lz/cssh <<'!'
+#!/bin/rc
+if(~ $1 -e)
+	shift 2
+shift
+echo $"* >>/n/lazy/cssh.log
+if(test -f /n/lazy/namespace)
+	GIT_NAMESPACE=`{cat /n/lazy/namespace}
+if(test -f /n/lazy/tracing)
+	GIT_TRACE_PACKET=/n/lazy/trace
+p=`{echo $1 | sed 's/^[^ ]* //; s/^''//; s/''$//'}
+c=/n/lazy/canned
+csshpid=$pid
+n=`{cat $c/next >[2]/dev/null}
+if(~ $#n 0)
+	n=1
+echo $n + 1 | hoc >$c/next
+mkdir -p $c/$n /n/lazy/cap/$n
+if(test -f $c/$n/0)
+	cat $c/$n/0
+if not
+	git-upload-pack --http-backend-info-refs --stateless-rpc $p | tee /n/lazy/cap/$n/0
+i=0
+while(){
+	if(test -f $c/$n/end.$i){
+		sleep 1
+		exit
+	}
+	if(test -f $c/$n/stall.$i){
+		echo $pid >/n/lazy/stall.pid
+		exec sleep 1000000
+	}
+	i=`{echo $i + 1 | hoc}
+	if(test -f $c/$n/hook.$i)
+		rc $c/$n/hook.$i >[2]/dev/null
+	if(test -f $c/$n/$i){
+		git-upload-pack --stateless-rpc $p >/dev/null >[2]/dev/null
+		cat $c/$n/$i
+	}
+	if not{
+		git-upload-pack --stateless-rpc $p | tee /n/lazy/cap/$n/$i
+		if(! test -s /n/lazy/cap/$n/$i){
+			rm -f /n/lazy/cap/$n/$i
+			exit
+		}
+	}
+}
+!
+chmod +x $lz/cssh
+mkdir -p $lz/cw $lz/canned $lz/cap
+gitwire -S $lz/cssh -m $lz/cw
+
+# creset: forget canned responses and records, count from 1
+fn creset {
+	rm -rf $lz/canned $lz/cap
+	mkdir -p $lz/canned $lz/cap
+}
+
+# cmnt name: mnt through the canned gitwire
+fn cmnt {
+	mkdir -p $lz/cache/$1 $lz/mnt/$1
+	@{cd $lz/cache/$1 && git/fs -r ssh://fake$lz/srv/$1 -m $lz/mnt/$1 -w $lz/cw}
+}
+
+# canned n i file: response i of connection n is file
+fn canned {
+	mkdir -p $lz/canned/$1
+	cp $3 $lz/canned/$1/$2
+}
+
+# pkt line...: pkt-lines of the words, with newlines;
+# flush and delim for 0000 and 0001
+fn pkt {
+	for(_l in $*){
+		if(~ $_l 0000 0001)
+			echo -n $_l
+		if not
+			awk -v 's='$_l 'BEGIN { printf "%04x%s\n", length(s) + 5, s }'
+	}
+}
+
+# bandpack file: the file as sideband 1 pkt-lines
+fn bandpack {
+	_i=0
+	_n=`{wc -c <$1}
+	while(test $_n -gt 0){
+		dd -if $1 -bs 8192 -skip $_i -count 1 >$lz/chunk >[2]/dev/null
+		_c=`{wc -c <$lz/chunk}
+		awk -v 'n='$_c 'BEGIN { printf "%04x%c", n + 5, 1 }'
+		cat $lz/chunk
+		_i=`{echo $_i + 1 | hoc}
+		_n=`{echo $_n - $_c | hoc}
+	}
+	status=''
+}
+
+# packresp file: a fetch response with file as its pack
+fn packresp {
+	pkt packfile
+	bandpack $1
+	echo -n 0000
+}
+
+# raw hex: the 20 bytes of a 40-digit hex string, as
+# git-scm's mktree writes them into a tree
+fn raw {
+	if(! test -d $lz/rawrepo)
+		G init -q --bare $lz/rawrepo
+	_t=`{echo '100644 blob '^$1^'	x' | G -C $lz/rawrepo mktree --missing}
+	G -C $lz/rawrepo cat-file tree $_t | dd -bs 1 -skip 9 -count 20 >[2]/dev/null
+}
+
+# fixpack file n: sets the count of objects (0 < n < 128) and
+# the trailing checksum of a pack put together from pieces
+fn fixpack {
+	_sz=`{wc -c <$1}
+	{
+		dd -if $1 -bs 11 -count 1
+		awk -v 'n='$2 'BEGIN { printf "%c", n }'
+		dd -if $1 -bs 1 -skip 12 -count `{echo $_sz - 32 | hoc}
+	} >$lz/fixed >[2]/dev/null
+	raw `{sha1sum $lz/fixed | awk '{print $1}'} >>$lz/fixed
+	mv $lz/fixed $1
+}
+
+# orfail file want...: the file cannot be read, or has what
+# echo want prints
+fn orfail {
+	_f=$1
+	shift
+	if(cat $_f >$lz/orfail >[2]/dev/null)
+		eq $"* `{cat $lz/orfail}
+	if not
+		status=''
+}
+
+# isempty dir: the directory lists and is empty
+fn isempty {
+	ls $1 >$lz/isempty && ! test -s $lz/isempty
+}
+
+# oneof list word...: each word is in the list
+# (the list is one word, the words separated by spaces)
+fn oneof {
+	_l=`{echo $1}
+	shift
+	_st=''
+	for(_w in $*)
+		if(! ~ $_w $_l){
+			echo '	unexpected' $_w
+			_st=unexpected
+		}
+	status=$_st
+}
+
+# ddq args...: dd without its report
+fn ddq {
+	dd $* >[2]/dev/null
+}
+
+# ctlfetch name: copies the refs of the remote again
+fn ctlfetch {
+	echo fetch >$lz/mnt/$1/ctl
+}
+
+# lsorfail dir name...: the directory cannot be listed,
+# or has these names
+fn lsorfail {
+	_f=$1
+	shift
+	if(ls $_f >$lz/orfail >[2]/dev/null)
+		eq $"* `{sed 's,.*/,,' $lz/orfail}
+	if not
+		status=''
+}
+
+# loose name hash: the file of a loose object of a served repository
+fn loose {
+	echo $lz/srv/$1/.git/objects/`{echo $2 | sed 's,^(..),\1/,'}
+}
+
+# shallow name: the commits .git/shallow of the cache lists
+fn shallow {
+	if(test -f $lz/cache/$1/.git/shallow)
+		sort $lz/cache/$1/.git/shallow
+	status=''
+}
+
+# incache name hash...: the objects are in the cache
+fn incache {
+	_n=$1
+	shift
+	_st=''
+	for(_h in $*)
+		if(! G -C $lz/cache/$_n cat-file -e $_h >[2]/dev/null){
+			echo '	not cached:' $_h
+			_st=missing
+		}
+	status=$_st
+}
+
+# lines word...: the words, one per line, sorted
+fn lines {
+	for(_w in $*)
+		echo $_w
+}
+
+# responses: how many requests the canned gitwire answered,
+# besides the advertisements
+fn responses {
+	ls -l $lz/cap/*/* | awk '$6 > 0 && $10 !~ /\/0$/' | wc -l
+}
+
+# prefetch name path: asks for the files below path
+fn prefetch {
+	echo prefetch $2 >$lz/mnt/$1/ctl
+}
+
+# catall dir: reads every file below dir
+fn catall {
+	for(_x in `{du -a $1 | awk '{print $2}'})
+		test -d $_x || cat $_x
+}
+
+# missing name rev: the objects of rev that git-scm finds missing
+fn missing {
+	G -C $lz/cache/$1 rev-list --objects --missing'=print' $2 | grep '^\?'
+	status=''
+}
+
+# nolazy cmd...: cmd, with git-scm not fetching from the
+# cache's promisor remote
+fn nolazy {
+	GIT_NO_LAZY_FETCH=1 $*
+}
+
+# unreadable file: reading the file fails
+fn unreadable {
+	! cat $1 >/dev/null >[2]/dev/null
+}

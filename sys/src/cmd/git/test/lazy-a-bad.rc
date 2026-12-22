@@ -1,0 +1,141 @@
+#!/bin/rc
+# git/fs -r: malformed objects from the server [crash-risk]
+# (scenarios A036-A038, A041)
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+# branch name ref tree: a commit of tree on ref
+fn branch {
+	R $1 update-ref refs/heads/$2 `{echo $2 | R $1 commit-tree $3}
+}
+
+echo @@ A036 entries named . .. and empty @@
+mkrepo s36
+commit s36 good a a
+B=`{R s36 rev-parse HEAD:a}
+T=`{R s36 rev-parse 'HEAD^{tree}'}
+branch s36 dot `{bytes '100644 .\0'^`{oct $B}^'100644 a\0'^`{oct $B} | lit s36 tree}
+branch s36 dotdot `{bytes '40000 ..\0'^`{oct $T}^'100644 a\0'^`{oct $B} | lit s36 tree}
+branch s36 slash `{bytes '100644 a/b\0'^`{oct $B}^'100644 a\0'^`{oct $B} | lit s36 tree}
+mnt s36
+m=$lz/mnt/s36/branch/heads
+check 'A036 alive' alive s36
+for(b in dot dotdot slash){
+	check 'A036 '^$b^' listing' eq a `{ls $m/$b/tree | sed 's,.*/,,'}
+	check 'A036 '^$b^' a' same $m/$b/tree/a echo a
+	check 'A036 '^$b^' msg' same $m/$b/msg echo $b
+}
+check 'A036 .. is the commit' eq 'author committer hash msg parent tree' `{ls $m/dotdot/tree/.. | sed 's,.*/,,'}
+check 'A036 .. walk' eval '@{cd $m/dotdot/tree && cd .. && test -f msg}'
+check 'A036 good branch' same $m/main/tree/a echo a
+check 'A036 alive at end' alive s36
+umnt s36
+
+# git-scm's pack-objects refuses an empty name: the server cannot send it
+mkrepo s36e
+commit s36e good a a
+B=`{R s36e rev-parse HEAD:a}
+branch s36e emptyname `{bytes '100644 \0'^`{oct $B}^'100644 a\0'^`{oct $B} | lit s36e tree}
+mnt s36e >[2]/dev/null
+m=$lz/mnt/s36e/branch/heads
+check 'A036 unpackable: alive' alive s36e
+check 'A036 unpackable: error is the server''s' eval 'ctl s36e error | grep -s ''empty filename|corruption|remote'''
+check 'A036 unpackable: error is not about our files' no eval 'ctl s36e error | grep -s ''\.idx'''
+check 'A036 unpackable: good branch still there' same $m/main/tree/a echo a
+check 'A036 unpackable: bad branch fails' no cat $m/emptyname/msg
+umnt s36e
+
+echo @@ A037 duplicate entries @@
+mkrepo s37
+commit s37 good x x y y
+T=`{R s37 rev-parse 'HEAD^{tree}'}
+branch s37 twice `{{R s37 cat-file tree $T; R s37 cat-file tree $T} | lit s37 tree}
+mnt s37
+m=$lz/mnt/s37/branch/heads
+check 'A037 twice listed' eval 'ls $m/twice/tree >/dev/null'
+check 'A037 twice x' same $m/twice/tree/x echo x
+check 'A037 twice y' same $m/twice/tree/y echo y
+check 'A037 alive' alive s37
+umnt s37
+
+echo @@ A037 entry of the wrong type @@
+mkrepo s37b
+commit s37b good file f
+B=`{R s37b rev-parse HEAD:file}
+branch s37b mismatch `{bytes '40000 dir\0'^`{oct $B}^'100644 file\0'^`{oct $B} | lit s37b tree}
+mnt s37b >[2]/dev/null
+m=$lz/mnt/s37b/branch/heads
+check 'A037 alive' alive s37b
+# whether upload-pack can pack it or not, only the branch may fail
+ls -l $m/mismatch/tree >/dev/null >[2]/dev/null
+cat $m/mismatch/tree/dir >/dev/null >[2]/dev/null
+ls $m/mismatch/tree/dir >/dev/null >[2]/dev/null
+cat $m/mismatch/tree/file >/dev/null >[2]/dev/null
+check 'A037 good branch despite a bad one' same $m/main/tree/file echo f
+check 'A037 alive at end' alive s37b
+umnt s37b
+
+echo @@ A038 truncated and garbled trees @@
+fn bad {
+	mkrepo $1
+	commit $1 good g g
+	_t=`{bytes $2 | lit $1 tree}
+	_c=`{{echo tree $_t; R $1 cat-file commit HEAD | grep '^(author|committer) '; echo; echo bad} | lit $1 commit}
+	R $1 update-ref refs/heads/bad $_c
+	mnt $1 >[2]/dev/null
+	check 'A038 '^$1^' alive' alive $1
+	ls $lz/mnt/$1/branch/heads/bad/tree >/dev/null >[2]/dev/null
+	check 'A038 '^$1^' alive after listing' alive $1
+	check 'A038 '^$1^' good branch' same $lz/mnt/$1/branch/heads/main/tree/g echo g
+	umnt $1
+}
+bad nohash '100644 file\0'
+bad nonul '100644 file'
+bad badmode '1006x4 file\0abcdefghijklmnopqrst'
+bad shorthash '100644 file\0abcdefghij'
+bad nomode ' file\0abcdefghijklmnopqrst'
+
+echo @@ A041 odd author lines @@
+mkrepo s41
+commit s41 base f f
+R s41 cat-file commit HEAD >$lz/basis
+# odd name sedcmd: a commit with the author line edited
+fn odd {
+	sed '/^author /'$2 $lz/basis | lit s41 commit >$lz/c
+	R s41 update-ref refs/heads/$1 `{cat $lz/c}
+}
+odd noat 's/@/AT/'
+odd gt 's/@example/@ex>ample/'
+odd nolt 's/<//'
+odd noemail 's/A U Thor <author@example.com> //'
+odd gtname 's/ </> </'
+odd dot 's/^author .*/author . <> 0 +0000/'
+odd noauthor 'd'
+odd nodate 's/ [0-9]+ -0700$//'
+odd baddate 's/1112911993/notanumber/'
+long=`{awk 'BEGIN { for(i = 0; i < 2000; i++) printf "n"; printf "\n" }'}
+odd longname 's/A U Thor/'$long'/'
+long=`{awk 'BEGIN { for(i = 0; i < 200; i++) printf "word "; printf "\n" }'}
+odd manywords 's/A U Thor/'^$"long^'/'
+{
+	sed -n '/^tree/p; /^parent/p' $lz/basis
+	bytes 'author Q\0Thor <author@example.com> 1112911993 -0700\n'
+	sed -n '/^committer/,$p' $lz/basis
+} | lit s41 commit >$lz/c
+R s41 update-ref refs/heads/nul `{cat $lz/c}
+mnt s41 >[2]/dev/null
+m=$lz/mnt/s41/branch/heads
+check 'A041 alive' alive s41
+for(b in noat gt nolt noemail gtname dot noauthor nodate baddate longname manywords nul){
+	ls $m/$b >/dev/null >[2]/dev/null
+	cat $m/$b/author >/dev/null >[2]/dev/null
+	check 'A041 '^$b^' alive' alive s41
+	check 'A041 '^$b^' msg' same $m/$b/msg echo base
+}
+check 'A041 noat author' same $m/noat/author echo 'A U Thor <authorATexample.com>'
+check 'A041 dot author' same $m/dot/author echo '. <>'
+check 'A041 good branch' same $m/main/tree/f echo f
+umnt s41
+
+finish
