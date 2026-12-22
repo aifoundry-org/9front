@@ -1116,6 +1116,36 @@ error:
 	return nil;
 }
 
+/*
+ * Reports whether the object is in the
+ * repository, without loading it.
+ */
+int
+hasobject(Hash h)
+{
+	char path[Pathmax], hbuf[41];
+	Object *o;
+	int i, retried;
+
+	if((o = osfind(&objcache, h)) != nil && (o->flag & Cloaded))
+		return 1;
+	retried = 0;
+retry:
+	for(i = 0; i < npackf; i++)
+		if(searchindex(packf[i].idx, packf[i].nidx, h, SHA1dlen*8, nil) != -1)
+			return 1;
+	snprint(hbuf, sizeof(hbuf), "%H", h);
+	snprint(path, sizeof(path), ".git/objects/%c%c/%s", hbuf[0], hbuf[1], hbuf + 2);
+	if(access(path, AEXIST) == 0)
+		return 1;
+	if(!retried){
+		retried = 1;
+		refreshpacks();
+		goto retry;
+	}
+	return 0;
+}
+
 int
 expandprefix(Hash *rh, Hash h, int npfx)
 {

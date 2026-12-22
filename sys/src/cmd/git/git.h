@@ -262,6 +262,17 @@ extern Hash	Zhash;
 extern int	chattygit;
 extern int	interactive;
 extern int	gitdirmode;
+extern char	*remote;
+extern char	*wiremtpt;
+extern int	nfetch;
+extern int	lazyfresh;
+extern void	(*lazywait)(int);
+extern void	**lazycur;
+extern void	*lazyreq;
+extern int	lazypid;
+extern int	lazyintr;
+extern int	nwant;
+extern char	lasterr[];
 
 #pragma varargck type "H" Hash
 #pragma varargck type "T" int
@@ -283,6 +294,13 @@ int	findtwixt(Hash *, int, Hash *, int, Object ***, int *);
 Object	*readobject(Hash);
 Object	*clearedobject(Hash, int);
 int	expandprefix(Hash*, Hash, int);
+int	hasobject(Hash);
+int	lazyinit(char*);
+int	lazyrefs(void);
+void	lazyforget(void);
+Object	*lazyobject(Hash, int);
+int	lazytree(Object*, int);
+int	enttype(Dirent*);
 void	parseobject(Object *);
 int	indexpack(char *, char *, Hash);
 int	writepack(int, Hash*, int, Hash*, int, Hash*);

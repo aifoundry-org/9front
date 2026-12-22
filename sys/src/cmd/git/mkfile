@@ -49,6 +49,9 @@ HFILES=git.h
 
 </sys/src/cmd/mkmany
 
+$O.fs:	fs.$O lazy.$O $OFILES
+	$LD $LDFLAGS -o $target $prereq
+
 # Override install target to install rc.
 install:V:
 	mkdir -p $BIN
