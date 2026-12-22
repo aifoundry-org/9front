@@ -920,7 +920,8 @@ parsecommit(Object *o)
 		while(np > 0 && *p == ' ')
 			nextline(&p, &np);
 	}
-	while (np && isspace(*p)) {
+	/* the message follows a blank line */
+	if(np > 0 && *p == '\n'){
 		p++;
 		np--;
 	}

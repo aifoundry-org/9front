@@ -268,11 +268,16 @@ gtreegen(int i, Dir *d, void *p)
 	Object *o, *l, *e;
 	Gitaux *aux;
 	Crumb *c;
-	int m;
+	int j, m;
 
 	aux = p;
 	c = crumb(aux, 0);
 	e = c->obj;
+	/* a .git in a tree cannot be walked to, so it is not listed */
+	if(QDIR(&c->qid) == Qtree)
+		for(j = 0; j <= i && j < e->tree->nent; j++)
+			if(strcmp(e->tree->ent[j].name, ".git") == 0)
+				i++;
 	if(i >= e->tree->nent)
 		return -1;
 	m = e->tree->ent[i].mode;
@@ -479,7 +484,8 @@ walklink(Gitaux *aux, char *link, int nlink, int ndotdot, int *mode)
 	Object *o, *n;
 	int i;
 
-	path = emalloc(nlink + 1);
+	/* room for the "." of an empty link */
+	path = emalloc(nlink + 2);
 	memcpy(path, link, nlink);
 	cleanname(path);
 
@@ -495,8 +501,10 @@ walklink(Gitaux *aux, char *link, int nlink, int ndotdot, int *mode)
 		 * which allows trimming them from the end of the trail of crumbs
 		 * instead of needing to keep track of full parentage.
 		 */
-		if(strcmp(p, "..") == 0)
-			n = crumb(aux, ++ndotdot)->obj;
+		if(strcmp(p, "..") == 0){
+			if(++ndotdot < aux->ncrumb)
+				n = crumb(aux, ndotdot)->obj;
+		}
 		else if(o->type == GTree)
 			for(i = 0; i < o->tree->nent; i++)
 				if(strcmp(o->tree->ent[i].name, p) == 0){
@@ -536,9 +544,11 @@ objwalk1(Qid *q, Object *o, Crumb *p, Crumb *c, char *name, vlong qdir, Gitaux *
 			if(strcmp(o->tree->ent[i].name, name) != 0)
 				continue;
 			m = o->tree->ent[i].mode;
-			w = lazyobject(o->tree->ent[i].h, enttype(&o->tree->ent[i]));
-			if(!w && o->tree->ent[i].ismod)
+			/* a submodule is served empty */
+			if(o->tree->ent[i].ismod)
 				w = emptydir();
+			else
+				w = lazyobject(o->tree->ent[i].h, enttype(&o->tree->ent[i]));
 			if(w && o->tree->ent[i].islink)
 				if((l = walklink(aux, w->data, w->size, 1, &m)) != nil)
 					w = l;
@@ -693,8 +703,11 @@ gitwalk1(Fid *fid, char *name, Qid *q)
 				q->path = qpath(o, Qbranch, c->obj->id, Qcommit);
 		}else
 			e = Eexist;
-		if(d != nil)
+		if(d != nil){
 			c->mode = d->mode & ~0222;
+			if(q->type == QTDIR)
+				c->mode |= DMDIR|0111;
+		}
 		free(d);
 		break;
 	case Qobject:
@@ -821,6 +834,20 @@ readctl(Req *r)
 	return nil;
 }
 
+/* the bytes of an identity, which need not be UTF-8 */
+static void
+readident(Req *r, char *id, char *buf, int nbuf)
+{
+	int n;
+
+	n = id != nil ? strlen(id) : 0;
+	if(n > nbuf - 1)
+		n = nbuf - 1;
+	memmove(buf, id, n);
+	buf[n++] = '\n';
+	readbuf(r, buf, n);
+}
+
 static void
 gitread(Req *r)
 {
@@ -861,12 +888,10 @@ gitread(Req *r)
 		readstr(r, buf);
 		break;
 	case Qauthor:
-		snprint(buf, sizeof(buf), "%s\n", o->commit->author);
-		readstr(r, buf);
+		readident(r, o->commit->author, buf, sizeof(buf));
 		break;
 	case Qcommitter:
-		snprint(buf, sizeof(buf), "%s\n", o->commit->committer);
-		readstr(r, buf);
+		readident(r, o->commit->committer, buf, sizeof(buf));
 		break;
 	case Qctl:
 		e = readctl(r);
