@@ -606,6 +606,11 @@ readpacked(Biobuf *f, Object *o, int flag)
 			free(b.data);
 			return -1;
 		}
+		if(b.len - n != l){
+			werrstr("object at %lld: size %lld, not %lld", p, (vlong)(b.len - n), l);
+			free(b.data);
+			return -1;
+		}
 		o->len = Boffset(f) - o->off;
 		o->type = t;
 		o->all = b.data;
@@ -1276,10 +1281,12 @@ indexpack(char *pack, char *idx, Hash ph)
 		return -1;
 	if(Bread(f, hdr, sizeof(hdr)) != sizeof(hdr)){
 		werrstr("short read on header");
+		Bterm(f);
 		return -1;
 	}
 	if(memcmp(hdr, "PACK\0\0\0\2", 8) != 0){
 		werrstr("invalid header");
+		Bterm(f);
 		return -1;
 	}
 
@@ -1319,10 +1326,12 @@ indexpack(char *pack, char *idx, Hash ph)
 			npct++;
 			n++;
 			if(objectcrc(f, o) == -1)
-				return -1;
+				goto badpack;
 		}
-		if(n == nvalid)
-			sysfatal("fix point reached too early: %d/%d: %r", nvalid, nobj);
+		if(n == nvalid){
+			werrstr("fix point reached too early: %d/%d: %r", nvalid, nobj);
+			goto badpack;
+		}
 		nvalid = n;
 	}
 	if(interactive)
@@ -1331,8 +1340,11 @@ indexpack(char *pack, char *idx, Hash ph)
 
 	st = nil;
 	qsort(obj, nobj, sizeof(Object*), objcmp);
-	if((f = Bopen(idx, OWRITE)) == nil)
+	if((f = Bopen(idx, OWRITE)) == nil){
+		free(obj);
+		free(valid);
 		return -1;
+	}
 	if(hwrite(f, "\xfftOc\x00\x00\x00\x02", 8, &st) != 8)
 		goto error;
 	/* fanout table */
@@ -1384,6 +1396,13 @@ indexpack(char *pack, char *idx, Hash ph)
 	Bterm(f);
 	return 0;
 
+badpack:
+	/* what was read is cached; the rest goes */
+	for(i = 0; i < nobj; i++)
+		if(obj[i] != nil && !valid[i]){
+			free(obj[i]->all);
+			free(obj[i]);
+		}
 error:
 	free(obj);
 	free(valid);
