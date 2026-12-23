@@ -606,6 +606,11 @@ readpacked(Biobuf *f, Object *o, int flag)
 			free(b.data);
 			return -1;
 		}
+		if(b.len - n != l){
+			werrstr("object at %lld: size %lld, not %lld", p, (vlong)(b.len - n), l);
+			free(b.data);
+			return -1;
+		}
 		o->len = Boffset(f) - o->off;
 		o->type = t;
 		o->all = b.data;
@@ -837,9 +842,12 @@ nextline(char **str, int *nstr)
 {
 	char *s;
 
-	if((s = strchr(*str, '\n')) != nil){
+	if((s = memchr(*str, '\n', *nstr)) != nil){
 		*nstr -= s - *str + 1;
 		*str = s + 1;
+	}else{
+		*str += *nstr;
+		*nstr = 0;
 	}
 }
 
@@ -848,37 +856,36 @@ parseauthor(char **str, int *nstr, char **name, vlong *time)
 {
 	char buf[512];
 	Resub m[4];
-	vlong tz;
 	char *p;
 	int n, nm;
 
-	if((p = strchr(*str, '\n')) == nil)
-		sysfatal("malformed author line");
+	if((p = memchr(*str, '\n', *nstr)) == nil)
+		p = *str + *nstr;
 	n = p - *str;
 	if(n >= sizeof(buf))
-		sysfatal("overlong author line");
+		n = sizeof(buf) - 1;
 	memset(m, 0, sizeof(m));
 	memcpy(buf, *str, n);
 	buf[n] = 0;
+	*nstr -= p - *str;
 	*str = p;
-	*nstr -= n;
-	
-	if(!regexec(authorpat, buf, m, nelem(m)))
-		sysfatal("invalid author line %s", buf);
+
+	/* keep what cannot be parsed as the name */
+	if(!regexec(authorpat, buf, m, nelem(m))){
+		*name = estrdup(strip(buf));
+		*time = 0;
+		return 0;
+	}
 	nm = m[1].ep - m[1].sp;
 	*name = emalloc(nm + 1);
 	memcpy(*name, m[1].sp, nm);
 	buf[nm] = 0;
 	
-	nm = m[3].ep - m[3].sp;
-	memcpy(buf, m[3].sp, nm);
-	buf[nm] = 0;
-	tz = atoll(buf);
-
+	/* the time is in UTC; dates past what fits are 0, as git has them */
 	nm = m[2].ep - m[2].sp;
-	memcpy(buf, m[2].sp, nm);
+	memmove(buf, m[2].sp, nm);
 	buf[nm] = 0;
-	*time = atoll(buf) + 3600*(tz/100) + 60*(tz%100);
+	*time = nm > 18 ? 0 : atoll(buf);
 
 	return 0;
 }
@@ -886,7 +893,7 @@ parseauthor(char **str, int *nstr, char **name, vlong *time)
 static void
 parsecommit(Object *o)
 {
-	char *p, *t, buf[512];
+	char *p, buf[512];
 	int np;
 
 	p = o->data;
@@ -912,18 +919,14 @@ parsecommit(Object *o)
 			parseauthor(&p, &np, &o->commit->author, &o->commit->mtime);
 		}else if(strcmp(buf, "committer") == 0){
 			parseauthor(&p, &np, &o->commit->committer, &o->commit->ctime);
-		}else if(strcmp(buf, "gpgsig") == 0){
-			/* just drop it */
-			if((t = strstr(p, "-----END PGP SIGNATURE-----")) == nil)
-			if((t = strstr(p, "-----END SSH SIGNATURE-----")) == nil)
-			if((t = strstr(p, "-----END SIGNED MESSAGE-----")) == nil)
-				sysfatal("malformed gpg signature");
-			np -= t - p;
-			p = t;
 		}
 		nextline(&p, &np);
+		/* drop the continuation lines of gpgsig, mergetag and the like */
+		while(np > 0 && *p == ' ')
+			nextline(&p, &np);
 	}
-	while (np && isspace(*p)) {
+	/* the message follows a blank line */
+	if(np > 0 && *p == '\n'){
 		p++;
 		np--;
 	}
@@ -950,7 +953,7 @@ validname(char *s)
 static void
 parsetree(Object *o)
 {
-	int m, a, entsz, nent;
+	int m, entsz, nent;
 	Dirent *t, *ent;
 	char *p, *ep;
 
@@ -968,8 +971,11 @@ parsetree(Object *o)
 		}
 		t = &ent[nent++];
 		m = strtol(p, &p, 8);
-		if(*p != ' ')
-			sysfatal("malformed tree %H: *p=(%d) %c", o->hash, *p, *p);
+		if(*p != ' '){
+			fprint(2, "malformed tree %H\n", o->hash);
+			nent--;
+			break;
+		}
 		p++;
 		/*
 		 * only the stored permissions for the user
@@ -981,10 +987,9 @@ parsetree(Object *o)
 		t->mode = gitdirmode;
 		t->ismod = 0;
 		t->islink = 0;
-		if(m & 0777){
-			a = (m & 0777)>>6;
-			t->mode &= ((a<<6)|(a<<3)|a);
-		}
+		/* as git does, a file is executable or not */
+		if((m & 0040000) == 0 && (m & 0100) == 0)
+			t->mode &= 0666;
 		if(m == 0160000){ /* module */
 			t->mode |= DMDIR;
 			t->ismod = 1;
@@ -994,14 +999,18 @@ parsetree(Object *o)
 		}
 		if(m & 0040000) /* dir */
 			t->mode |= DMDIR;
-		if(!validname(p))
-			sysfatal("invalid entry: %r");
 		t->name = p;
 		p = memchr(p, 0, ep - p);
-		if(p == nil || *p++ != 0 ||  ep - p < sizeof(t->h.h))
-			sysfatal("malformed tree %H, remaining %d (%s)", o->hash, (int)(ep - p), p);
+		if(p == nil || *p++ != 0 ||  ep - p < sizeof(t->h.h)){
+			fprint(2, "malformed tree %H\n", o->hash);
+			nent--;
+			break;
+		}
 		memcpy(t->h.h, p, sizeof(t->h.h));
 		p += sizeof(t->h.h);
+		/* names that cannot be served are left out */
+		if(!validname(t->name))
+			nent--;
 	}
 	o->tree->ent = ent;
 	o->tree->nent = nent;
@@ -1114,6 +1123,36 @@ errorf:
 error:
 	free(new);
 	return nil;
+}
+
+/*
+ * Reports whether the object is in the
+ * repository, without loading it.
+ */
+int
+hasobject(Hash h)
+{
+	char path[Pathmax], hbuf[41];
+	Object *o;
+	int i, retried;
+
+	if((o = osfind(&objcache, h)) != nil && (o->flag & Cloaded))
+		return 1;
+	retried = 0;
+retry:
+	for(i = 0; i < npackf; i++)
+		if(searchindex(packf[i].idx, packf[i].nidx, h, SHA1dlen*8, nil) != -1)
+			return 1;
+	snprint(hbuf, sizeof(hbuf), "%H", h);
+	snprint(path, sizeof(path), ".git/objects/%c%c/%s", hbuf[0], hbuf[1], hbuf + 2);
+	if(access(path, AEXIST) == 0)
+		return 1;
+	if(!retried){
+		retried = 1;
+		refreshpacks();
+		goto retry;
+	}
+	return 0;
 }
 
 int
@@ -1242,10 +1281,12 @@ indexpack(char *pack, char *idx, Hash ph)
 		return -1;
 	if(Bread(f, hdr, sizeof(hdr)) != sizeof(hdr)){
 		werrstr("short read on header");
+		Bterm(f);
 		return -1;
 	}
 	if(memcmp(hdr, "PACK\0\0\0\2", 8) != 0){
 		werrstr("invalid header");
+		Bterm(f);
 		return -1;
 	}
 
@@ -1285,10 +1326,12 @@ indexpack(char *pack, char *idx, Hash ph)
 			npct++;
 			n++;
 			if(objectcrc(f, o) == -1)
-				return -1;
+				goto badpack;
 		}
-		if(n == nvalid)
-			sysfatal("fix point reached too early: %d/%d: %r", nvalid, nobj);
+		if(n == nvalid){
+			werrstr("fix point reached too early: %d/%d: %r", nvalid, nobj);
+			goto badpack;
+		}
 		nvalid = n;
 	}
 	if(interactive)
@@ -1297,8 +1340,11 @@ indexpack(char *pack, char *idx, Hash ph)
 
 	st = nil;
 	qsort(obj, nobj, sizeof(Object*), objcmp);
-	if((f = Bopen(idx, OWRITE)) == nil)
+	if((f = Bopen(idx, OWRITE)) == nil){
+		free(obj);
+		free(valid);
 		return -1;
+	}
 	if(hwrite(f, "\xfftOc\x00\x00\x00\x02", 8, &st) != 8)
 		goto error;
 	/* fanout table */
@@ -1350,6 +1396,13 @@ indexpack(char *pack, char *idx, Hash ph)
 	Bterm(f);
 	return 0;
 
+badpack:
+	/* what was read is cached; the rest goes */
+	for(i = 0; i < nobj; i++)
+		if(obj[i] != nil && !valid[i]){
+			free(obj[i]->all);
+			free(obj[i]);
+		}
 error:
 	free(obj);
 	free(valid);

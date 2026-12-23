@@ -1,0 +1,194 @@
+#!/bin/rc
+# git/fs -r: walking history (scenarios D030-D034, from git-scm
+# t6xxx-t9xxx)
+
+. ./lazyutil.rc
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# parents name rev: the parents of rev, one per line
+fn parents {
+	R $1 log -1 --format'=%P' $2 | tr ' ' '\012' | grep .
+	status=''
+}
+
+# D030
+echo @@ roots and unrelated histories @@
+mkrepo d30
+commit d30 start start start
+commit d30 second second second
+R d30 checkout -q --orphan tmp
+R d30 rm -q -r --cached .
+rm -f $lz/srv/d30/start $lz/srv/d30/second
+commit d30 start2 start2 start2
+R d30 checkout -q main
+R d30 merge -q -m next --allow-unrelated-histories tmp
+commit d30 final final final
+et=`{R d30 hash-object -w -t tree /dev/null}
+for(i in `{seq 40})
+	R d30 update-ref refs/heads/b$i `{R d30 commit-tree -m $i $et}
+mnt d30
+m=$lz/mnt/d30
+next=`{R d30 rev-parse 'HEAD^'}
+check 'D030 final parent' eq $next `{cat $m/HEAD/parent}
+check 'D030 merge parents' same $m/object/$next/parent parents d30 $next
+s=`{R d30 rev-parse 'HEAD^^2'}
+check 'D030 second side' same $m/object/$s/msg echo start2
+check 'D030 second side is a root' same $m/object/$s/parent echo -n
+c=`{R d30 rev-parse 'HEAD^^1'}
+check 'D030 first side' same $m/object/$c/msg echo second
+c=`{cat $m/object/$c/parent}
+check 'D030 first root' same $m/object/$c/msg echo start
+check 'D030 first root parent empty' same $m/object/$c/parent echo -n
+check 'D030 42 branches' eq 42 `{ls $m/branch/heads | wc -l}
+f=`{fetches d30}
+check 'D030 b17 root' same $m/branch/heads/b17/parent echo -n
+check 'D030 b17 msg' same $m/branch/heads/b17/msg echo 17
+check 'D030 branch tips came with the refs' eq $f `{fetches d30}
+R d30 log --format'=%H %s' main >$lz/want
+check 'D030 git log of the cache' same $lz/want G -C $lz/cache/d30 log --format'=%H %s' main
+check 'D030 shallow emptied' no test -s $lz/cache/d30/.git/shallow
+check 'D030 cache fsck' G -C $lz/cache/d30 fsck --no-progress --no-dangling --connectivity-only
+umnt d30
+
+# D031
+echo @@ octopus with 30 parents @@
+mkrepo d31
+commit d31 c0 c0.c c0
+for(i in `{seq 30}){
+	R d31 checkout -q -b c$i main
+	commit d31 c$i c$i.c c$i
+}
+R d31 checkout -q c1
+for(i in `{seq 2 30})
+	R d31 checkout -q c$i -- c$i.c
+t=`{R d31 write-tree}
+p=()
+for(i in `{seq 30})
+	p=($p -p `{R d31 rev-parse c$i})
+oct=`{R d31 commit-tree $p -m octopus $t}
+R d31 checkout -q main
+R d31 update-ref refs/heads/main $oct
+for(i in `{seq 30})
+	R d31 branch -q -D c$i
+mnt d31
+m=$lz/mnt/d31
+f=`{fetches d31}
+check 'D031 30 parents in order' same $m/HEAD/parent parents d31 HEAD
+for(i in `{seq 30}){
+	c=`{R d31 rev-parse 'HEAD^'^$i}
+	check 'D031 parent '^$i same $m/object/$c/tree/c$i.c echo c$i
+}
+check 'D031 fetches bounded' eval 'test `{fetches d31} -le '^`{plus $f 60}
+check 'D031 octopus tree' sametree d31 HEAD
+umnt d31
+
+# D032
+echo @@ deep history @@
+mkrepo d32
+awk 'BEGIN {
+	for(i = 1; i <= 2000; i++){
+		print "commit refs/heads/main"
+		printf "committer A U Thor <author@example.com> %d +0200\n", 1000000000 + i*100
+		print "data <<EOF"
+		print "commit #" i
+		print "EOF"
+		print "M 644 inline f"
+		print "data <<EOF"
+		print i
+		print "EOF"
+		print ""
+	}
+}' >$lz/stream
+R d32 fast-import --quiet <$lz/stream
+mnt d32
+m=$lz/mnt/d32
+check 'D032 head' same $m/HEAD/msg echo 'commit #2000'
+check 'D032 one fetch' eq 1 `{fetches d32}
+p=`{cat $m/HEAD/parent}
+for(i in `{seq 1 50}){
+	echo commit '#'^`{echo 2000 - $i | hoc} >>$lz/want32
+	cat $m/object/$p/msg >>$lz/got32
+	p=`{cat $m/object/$p/parent}
+}
+check 'D032 50 parents' cmp $lz/want32 $lz/got32
+check 'D032 one fetch each' eq 51 `{fetches d32}
+check 'D032 shallow is the frontier' same $lz/cache/d32/.git/shallow R d32 rev-parse HEAD~50
+check 'D032 git log' eq 51 `{G -C $lz/cache/d32 log --format'=%s' | wc -l}
+check 'D032 cache fsck' G -C $lz/cache/d32 fsck --no-progress --no-dangling --connectivity-only
+umnt d32
+mv $lz/srv/d32 $lz/srv/d32.gone
+mnt d32 >[2]/dev/null
+p=`{cat $m/HEAD/parent}
+rm -f $lz/got32
+for(i in `{seq 1 50}){
+	cat $m/object/$p/msg >>$lz/got32
+	p=`{cat $m/object/$p/parent}
+}
+check 'D032 offline walk' cmp $lz/want32 $lz/got32
+check 'D032 offline: no fetch' eq 0 `{fetches d32}
+check 'D032 offline: older is an error' no cat $m/object/$p/msg
+umnt d32
+mv $lz/srv/d32.gone $lz/srv/d32
+
+# D033
+echo @@ one file through history @@
+mkrepo d33
+for(k in `{seq 10}){
+	if(~ $k 1 4 7)
+		commit d33 c$k file v$k
+	if not
+		commit d33 c$k other o$k
+	if(~ $k 5)
+		R d33 branch topic
+}
+R d33 checkout -q topic
+commit d33 t1 topic t1
+R d33 checkout -q main
+R d33 merge -q --no-ff -m merge topic
+R d33 branch -q -D topic
+mnt d33
+m=$lz/mnt/d33
+c=`{R d33 rev-parse HEAD}
+rm -f $lz/want33 $lz/got33
+for(k in `{seq 11}){
+	R d33 show $c:file >>$lz/want33
+	if(~ $k 1)
+		cat $m/HEAD/tree/file >>$lz/got33
+	if not
+		cat $m/object/$c/tree/file >>$lz/got33
+	c=`{R d33 rev-parse $c^'^' >[2]/dev/null}
+}
+check 'D033 versions' cmp $lz/want33 $lz/got33
+check 'D033 one fetch per commit and per version' eq 14 `{fetches d33}
+f=`{fetches d33}
+cat $m/object/`{R d33 rev-parse HEAD~5}^/tree/file >/dev/null
+check 'D033 no blob twice' eq $f `{fetches d33}
+umnt d33
+
+# D034
+echo @@ criss-cross merges @@
+mkrepo d34
+commit d34 A a a
+R d34 branch C
+commit d34 B b b
+R d34 checkout -q C
+commit d34 C c c
+R d34 checkout -q -b m2 C
+R d34 merge -q -m m2 main
+R d34 checkout -q -b m1 main
+R d34 merge -q -m m1 C
+R d34 checkout -q main
+mnt d34
+m=$lz/mnt/d34/branch/heads
+B=`{R d34 rev-parse main}
+C=`{R d34 rev-parse C}
+check 'D034 m1 parents' eq $B^' '^$C `{cat $m/m1/parent}
+check 'D034 m2 parents' eq $C^' '^$B `{cat $m/m2/parent}
+c=`{sed 1q $m/m2/parent}
+check 'D034 m2 first parent' same $lz/mnt/d34/object/$c/msg echo C
+umnt d34
+
+finish

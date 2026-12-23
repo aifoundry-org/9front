@@ -82,6 +82,8 @@ char thumb[2*SHA2_256dlen+1], *thumbfile;
 
 int fd, intr, raw, port, mux, debug;
 char *user, *service, *status, *host, *remote, *cmd;
+char *envs[16];
+int nenvs;
 
 Oneway recv, send;
 void dispatch(void);
@@ -101,6 +103,9 @@ catch(void*, char *msg)
 		intr = 1;
 		noted(NCONT);
 	}
+	/* the reader has gone after the remote eof; nothing is lost */
+	if(recv.eof && strncmp(msg, "sys: write on closed pipe", 25) == 0)
+		noted(NCONT);
 	noted(NDFLT);
 }
 
@@ -1203,7 +1208,7 @@ kfmt(Fmt *f)
 void
 usage(void)
 {
-	fprint(2, "usage: %s [-drRX] [-t thumbfile] [-T tries] [-u user] [-h] [user@]host [-W remote!port] [cmd args...]\n", argv0);
+	fprint(2, "usage: %s [-drRX] [-e name] [-t thumbfile] [-T tries] [-u user] [-h] [user@]host [-W remote!port] [cmd args...]\n", argv0);
 	exits("usage");
 }
 
@@ -1211,7 +1216,7 @@ void
 main(int argc, char *argv[])
 {
 	static QLock sl;
-	int b, n, c, l, o;
+	int b, n, c, l, o, i;
 	char *s;
 
 	quotefmtinstall();
@@ -1229,6 +1234,11 @@ main(int argc, char *argv[])
 	ARGBEGIN {
 	case 'd':
 		debug++;
+		break;
+	case 'e':
+		if(nenvs >= nelem(envs))
+			sysfatal("too many -e");
+		envs[nenvs++] = EARGF(usage());
 		break;
 	case 'W':
 		remote = EARGF(usage());
@@ -1393,6 +1403,17 @@ Next1:	switch(recvpkt()){
 			tty.xpixels,
 			tty.ypixels,
 			"", 0);
+	}
+	for(i = 0; i < nenvs; i++){
+		if((s = getenv(envs[i])) == nil)
+			continue;
+		sendpkt("busbss", MSG_CHANNEL_REQUEST,
+			send.chan,
+			"env", 3,
+			0,
+			envs[i], strlen(envs[i]),
+			s, strlen(s));
+		free(s);
 	}
 	if(cmd == nil){
 		sendpkt("busb", MSG_CHANNEL_REQUEST,

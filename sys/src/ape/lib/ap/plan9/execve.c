@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <string.h>
 #include <signal.h>
+#include <fcntl.h>
 #include "sys9.h"
 
 extern char **environ;
@@ -14,7 +15,9 @@ execve(const char *name, const char *argv[], const char *envp[])
 	char **e, *ss, *se;
 	Fdinfo *fi;
 	unsigned long flags;
-	char buf[1024];
+	char buf[1024], dname[16];
+	int cfd[OPEN_MAX];
+	unsigned long cflags[OPEN_MAX], coflags[OPEN_MAX];
 
 	_RFORK(RFCENVG);
 	/*
@@ -26,14 +29,26 @@ execve(const char *name, const char *argv[], const char *envp[])
 	f = _CREATE("/env/_fdinfo", OWRITE|OCEXEC, 0666);
 	ss = buf;
 	for(i = 0; i<OPEN_MAX; i++){
+		cfd[i] = -1;
+		cflags[i] = 0;
 		if(i == f)
 			continue;
 		fi = &_fdinfo[i];
 		flags = fi->flags;
 		if(flags&FD_CLOEXEC){
-			_CLOSE(i);
-			fi->flags = 0;
-			fi->oflags = 0;
+			/*
+			 * Let the kernel close it on a successful exec
+			 * and keep it, to be put back, if exec fails.
+			 */
+			strcpy(dname, "#d/");
+			_ultoa(dname+3, i)[0] = 0;
+			cfd[i] = _OPEN(dname, (fi->oflags&O_ACCMODE)|OCEXEC);
+			if(cfd[i] < 0)
+				cfd[i] = _OPEN(dname, OREAD|OCEXEC);
+			if(cfd[i] < 0)
+				cfd[i] = _OPEN(dname, OWRITE|OCEXEC);
+			cflags[i] = flags;
+			coflags[i] = fi->oflags;
 		}else if(flags&FD_ISOPEN){
 			if(f < 0)
 				continue;
@@ -55,6 +70,14 @@ execve(const char *name, const char *argv[], const char *envp[])
 		if(ss > buf)
 			_WRITE(f, buf, ss-buf);
 		_CLOSE(f);
+	}
+	/* close only now, so no copy takes the number of another fd */
+	for(i = 0; i<OPEN_MAX; i++){
+		if((cflags[i]&FD_CLOEXEC) == 0)
+			continue;
+		_CLOSE(i);
+		_fdinfo[i].flags = 0;
+		_fdinfo[i].oflags = 0;
 	}
 
 	/*
@@ -84,6 +107,16 @@ execve(const char *name, const char *argv[], const char *envp[])
 			_WRITE(f, buf, ss-buf);
 		_CLOSE(f);
 	}
+	f = _CREATE("/env/_umask", OWRITE|OCEXEC, 0666);
+	if(f >= 0){
+		ss = buf;
+		*ss++ = '0';
+		ss = _ultoa(ss, (_umask>>6)&7);
+		ss = _ultoa(ss, (_umask>>3)&7);
+		ss = _ultoa(ss, _umask&7);
+		_WRITE(f, buf, ss-buf);
+		_CLOSE(f);
+	}
 	if(envp){
 		for(e = (char**)envp; (ss = *e); e++) {
 			if(strncmp(ss, "#()fn ", 6)==0){
@@ -106,6 +139,11 @@ execve(const char *name, const char *argv[], const char *envp[])
 				if((se = strchr(ss, '='))==0)
 					continue;
 				n = se-ss;
+				/* written above; envp has the values at startup */
+				if(n == 7 && strncmp(ss, "_fdinfo", 7) == 0
+				|| n == 8 && strncmp(ss, "_sighdlr", 8) == 0
+				|| n == 6 && strncmp(ss, "_umask", 6) == 0)
+					continue;
 				if(n <= 0 || n >= sizeof(buf)-5)
 					continue;	/* name too long */
 				memcpy(buf, "/env/", 5);
@@ -133,5 +171,13 @@ execve(const char *name, const char *argv[], const char *envp[])
 	}
 	n = _EXEC(name, argv);
 	_syserrno();
+	for(i = 0; i<OPEN_MAX; i++){
+		if(cfd[i] < 0)
+			continue;
+		_DUP(cfd[i], i);
+		_CLOSE(cfd[i]);
+		_fdinfo[i].flags = cflags[i];
+		_fdinfo[i].oflags = coflags[i];
+	}
 	return n;
 }

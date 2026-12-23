@@ -1,0 +1,203 @@
+#!/bin/rc
+# git/fs -r over http: smart http, redirects, bad answers
+# (scenarios C079-C081 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+port=`{echo $pid % 5000 + 20000 | hoc}
+base=http://127.0.0.1:$port
+
+# A small http server, run by listen1 for each connection.
+# /smart/ runs git-scm's http-backend on $lz/srv;
+# /redir-perm/ and /redir-temp/ send there with 301 and 302,
+# /insane/ sends to an ftp url, /html/ is /smart/ with a
+# text/html content type, /auth/ wants a password and /dumb/
+# serves the files of $lz/srv as they are.
+cat >$lz/httpd <<'!'
+#!/bin/rc
+rfork e
+lz=/n/lazy
+cr=`{echo | tr '\012' '\015'}
+req=`{read | tr -d '\015'}
+cl=0
+ct=()
+gp=()
+done=0
+while(~ $done 0){
+	l=`{read | tr -d '\015'}
+	if(~ $#l 0)
+		done=1
+	if not switch($l(1)){
+	case [Cc]ontent-[Ll]ength:
+		cl=$l(2)
+	case [Cc]ontent-[Tt]ype:
+		ct=$l(2)
+	case [Gg]it-[Pp]rotocol:
+		gp=$l(2)
+	}
+}
+echo $req(1) $req(2) >>$lz/http.log
+if(! ~ $cl 0)
+	dd -bs 1 -count $cl >$lz/http.body >[2]/dev/null
+if not
+	echo -n >$lz/http.body
+uri=$req(2)
+upath=`{echo $uri | sed 's/\?.*//'}
+query=`{echo $uri | sed -n 's/^[^?]*\?//p'}
+top=`{echo $upath | sed 's,^/([^/]*).*,\1,'}
+rest=`{echo $upath | sed 's,^/[^/]*,,'}
+fn reply {
+	echo -n 'HTTP/1.0 '^$1^$cr^'
+'
+	shift
+	for(h in $*)
+		echo -n $h^$cr^'
+'
+	echo -n 'Connection: close'^$cr^'
+'^$cr^'
+'
+}
+fn cgi {
+	REQUEST_METHOD=$req(1) PATH_INFO=$rest QUERY_STRING=$"query \
+	CONTENT_TYPE=$"ct CONTENT_LENGTH=$cl GIT_PROTOCOL=$"gp \
+	GIT_PROJECT_ROOT=$lz/srv GIT_HTTP_EXPORT_ALL=1 \
+		/bin/git-scm/git http-backend <$lz/http.body >$lz/http.out >[2]/dev/null
+	sed -n '1,/^'^$cr^'?$/p' $lz/http.out >$lz/http.hdr
+	n=`{wc -c <$lz/http.hdr}
+	st=`{grep '^Status:' $lz/http.hdr | sed 's/^Status: *//' | tr -d '\015'}
+	if(~ $#st 0)
+		st=(200 OK)
+	echo -n 'HTTP/1.0 '^$"st^$cr^'
+'
+	grep -v '^Status:' $lz/http.hdr
+	dd -if $lz/http.out -bs $n -skip 1 >[2]/dev/null
+}
+switch($top){
+case smart
+	cgi
+case html
+	cgi >$lz/http.full
+	n=`{sed -n '1,/^'^$cr^'?$/p' $lz/http.full | wc -c}
+	sed -n '1,/^'^$cr^'?$/p' $lz/http.full | grep -v '^Content-Type:|^'^$cr^'?$'
+	echo -n 'Content-Type: text/html'^$cr^'
+'^$cr^'
+'
+	dd -if $lz/http.full -bs $n -skip 1 >[2]/dev/null
+case redir-perm
+	reply '301 Moved Permanently' 'Location: http://127.0.0.1:'^$port^'/smart'^$rest^'?'^$"query
+case redir-temp
+	reply '302 Found' 'Location: http://127.0.0.1:'^$port^'/smart'^$rest^'?'^$"query
+case insane
+	reply '301 Moved Permanently' 'Location: ftp://127.0.0.1/smart'^$rest
+case auth
+	reply '401 Unauthorized' 'WWW-Authenticate: Basic realm="git"' 'Content-Type: text/plain'
+	echo need a password
+case dumb
+	if(test -f $lz/srv$rest){
+		reply '200 OK' 'Content-Type: text/plain'
+		cat $lz/srv$rest
+	}
+	if not{
+		reply '404 Not Found' 'Content-Type: text/plain'
+		echo not found
+	}
+case *
+	reply '404 Not Found' 'Content-Type: text/plain'
+	echo not found
+}
+!
+chmod +x $lz/httpd
+@{rfork s; exec aux/listen1 -t 'tcp!127.0.0.1!'^$port $lz/httpd >>$lz/listen.log >[2=1]} &
+listener=$apid
+fn sigexit {
+	if(test -e /proc/$listener)
+		echo kill >/proc/$listener/notepg
+}
+sleep 1
+
+# hmnt name url
+fn hmnt {
+	mkdir -p $lz/cache/$1 $lz/mnt/$1
+	@{cd $lz/cache/$1 && git/fs -r $2 -m $lz/mnt/$1 -w $lz/wire}
+}
+fn qumnt {
+	if(test -f $lz/mnt/$1/ctl)
+		umnt $1
+	status=''
+}
+fn mnterr {
+	if(! test -f $lz/mnt/$1/ctl)
+		status=''
+	if not if(grep -s '^error .*('^$2^')' $lz/mnt/$1/ctl)
+		status=''
+	if not{
+		echo '	ctl:' `{cat $lz/mnt/$1/ctl}
+		status='no error'
+	}
+}
+
+srv w
+commit w one a a sub/b b
+check 'C079 git-scm clones over this http' G clone -q --bare $base/smart/w $lz/hclone
+rm -rf $lz/hclone
+
+echo @@ smart http @@
+# C079
+m=$lz/mnt/w
+fn good {
+	fresh w
+	rm -f $lz/http.log
+	hmnt w $base/$1/w
+	check 'C079 '^$1^': HEAD' same $m/HEAD/msg echo one
+	check 'C079 '^$1^': a' same $m/HEAD/tree/a echo a
+	check 'C079 '^$1^': sub/b' same $m/HEAD/tree/sub/b echo b
+	check 'C079 '^$1^': no // in a path' no grep -s '//' `{awk '{print $2}' $lz/http.log >$lz/paths; echo $lz/paths}
+	check 'C079 '^$1^': upload-pack posts to /smart/' grep -s '^POST /smart/w/git-upload-pack' $lz/http.log
+	sed 's/^/	http.log: /' $lz/http.log
+	qumnt w
+}
+for(k in redir-perm redir-temp){
+	check 'C079 git-scm clones through '^$k G clone -q --bare $base/$k/w $lz/hclone
+	rm -rf $lz/hclone
+}
+check 'C079 git-scm refuses text/html' no G clone -q --bare $base/html/w $lz/hclone
+rm -rf $lz/hclone
+good smart
+good redir-perm
+good redir-temp
+fn bad {
+	fresh w
+	quiet hmnt w $base/$1/w
+	check 'C079 '^$1^': error' mnterr w $2
+	check 'C079 '^$1^': no HEAD' no test -f $m/HEAD/msg
+	qumnt w
+}
+bad insane 'ftp|redirect|scheme|url|.'
+bad html 'content|type|smart|.'
+bad nothere '404|not found'
+
+echo @@ auth @@
+# C080
+fresh w
+quiet hmnt w $base/auth/w
+check 'C080 401: error' mnterr w '401|auth|Unauthorized'
+qumnt w
+fresh w
+quiet hmnt w http://user:secret@127.0.0.1:$port/auth/w
+check 'C080 user:pass: error' mnterr w '401|auth|Unauthorized'
+check 'C080 ctl does not show the password' no grep -s secret $lz/mnt/w/ctl
+qumnt w
+
+echo @@ dumb http @@
+# C081
+R w update-server-info
+check 'C081 git-scm sees a dumb server' test -f $lz/srv/w/.git/info/refs
+fresh w
+quiet hmnt w $base/dumb/w/.git
+check 'C081 dumb http: error' mnterr w 'dumb|smart'
+check 'C081 dumb http: no refs taken' no test -f $lz/cache/w/.git/refs/heads/main
+qumnt w
+
+sigexit
+finish

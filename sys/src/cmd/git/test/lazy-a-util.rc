@@ -1,0 +1,159 @@
+# helpers for the lazy-a-*.rc tests, after lazyutil.rc
+
+# mntas cache srv [url]: serves srv/srv on mnt/cache, cached in cache/cache
+fn mntas {
+	if(~ $#* 3)
+		_u=$3
+	if not
+		_u=ssh://fake$lz/srv/$2
+	mkdir -p $lz/cache/$1 $lz/mnt/$1
+	@{cd $lz/cache/$1 && git/fs -r $_u -m $lz/mnt/$1 -w $lz/wire}
+}
+
+# C name args: git-scm in a cache
+fn C {
+	_s=$1
+	shift
+	/bin/git-scm/git -C $lz/cache/$_s $*
+}
+
+# missing name rev: the blobs of rev missing from cache name, sorted
+fn missing {
+	C $1 rev-list --objects --missing'=print' $2 | grep '^[?]' | sed 's/^[?]//' | sort
+}
+
+# hashes name rev...: object ids in srv name, sorted
+fn hashes {
+	_s=$1
+	shift
+	R $_s rev-parse $* | sort
+}
+
+# lens dir: name and length of the files of dir, as ls -l shows
+fn lens {
+	ls -l $1 | awk '$1 !~ /^d/ { n = $10; sub(/.*\//, "", n); print n, $6 }'
+}
+
+# gitlens name rev: name and size of the files of a tree, as git has them
+fn gitlens {
+	R $1 ls-tree -l $2 | awk -F'	' '{ split($1, f, " "); if(f[2] == "blob") print $2, f[4] }'
+}
+
+# delta name n cmd...: cmd costs n fetches on mount name
+fn delta {
+	_n=$1
+	_d=$2
+	shift 2
+	_f0=`{fetches $_n}
+	$* >/dev/null >[2]/dev/null
+	_f1=`{fetches $_n}
+	eq $_d `{echo $_f1 - $_f0 | hoc}
+}
+
+# bytes fmt: the bytes of a printf format (\ooo, \0, \t, \n)
+fn bytes {
+	ape/sh -c 'printf "$1"' sh $1
+}
+
+# oct hex: a hash as printf escapes, for raw tree entries
+fn oct {
+	echo $1 | awk '{
+		s = ""
+		for(i = 1; i < length($0); i += 2){
+			v = (index("0123456789abcdef", substr($0, i, 1)) - 1) * 16
+			v += index("0123456789abcdef", substr($0, i+1, 1)) - 1
+			s = s sprintf("\\%03o", v)
+		}
+		print s
+	}'
+}
+
+# lit name type: writes stdin as an object of type into srv name, no checks
+fn lit {
+	R $1 hash-object -t $2 --literally -w --stdin
+}
+
+# alive name: the mount still answers
+fn alive {
+	cat $lz/mnt/$1/ctl >/dev/null
+}
+
+# an ssh for git-scm, which speaks v2 through GIT_PROTOCOL
+cat >$lz/gssh <<'!'
+#!/bin/rc
+while(~ $1 -*)
+	shift 2
+shift
+exec rc -c $"*
+!
+chmod +x $lz/gssh
+
+# Cs name args: git-scm in a cache, with the fake ssh
+fn Cs {
+	C $1 -c core.sshcommand'='$lz/gssh -c ssh.variant'=ssh' $*(2-)
+}
+
+# killtree pid...: kills the processes and all they started; servers
+# such as git daemon put each process in a note group of its own, so
+# their notepg does not reach them all
+fn killtree {
+	_k=$*
+	_new=$*
+	_all=`{ls /proc | sed 's,.*/,,' | grep '^[0-9]+$'}
+	while(! ~ $#_new 0){
+		_n=()
+		for(_p in $_all)
+			if(~ `{cat /proc/$_p/ppid >[2]/dev/null} $_new && ! ~ $_p $_k)
+				_n=($_n $_p)
+		_k=($_k $_n)
+		_new=$_n
+	}
+	for(_p in $_k)
+		if(! ~ $_p $pid && test -d /proc/$_p)
+			echo kill >/proc/$_p/ctl
+	status=''
+}
+
+# servers started (pids for killtree), killed when the script exits
+servers=()
+# the guest runs one test job at a time, so the servers left over by
+# this script (the gitwire of lazyutil.rc too, and git/fs mounts that
+# outlive their unmount) are those so named that came after it
+fn killleft {
+	for(_p in `{ls /proc | sed 's,.*/,,' | grep '^[0-9]+$'}){
+		if(test $_p -gt $pid){
+			_n=`{awk '{print $1; exit}' /proc/$_p/status >[2]/dev/null}
+			if(~ $_n gitwire fs git-daemon test-httpd git-upload-pack git-http-backend)
+				if(test -d /proc/$_p)
+					echo kill >/proc/$_p/ctl
+		}
+	}
+	status=''
+}
+fn sigexit {
+	if(! ~ $#servers 0)
+		killtree $servers
+	servers=()
+	killleft
+}
+
+# timed secs cmd...: cmd, killed with all it started after secs;
+# fails if it failed or was killed (then timedout is yes)
+fn timed {
+	_tt=$1
+	shift
+	rm -f $lz/timedout
+	{$*} &
+	_tc=$apid
+	@{sleep $_tt; if(test -d /proc/$_tc){touch $lz/timedout; killtree $_tc}} &
+	_tw=$apid
+	wait $_tc
+	_ts=$status
+	if(test -d /proc/$_tw)
+		echo kill >/proc/$_tw/note
+	if(test -f $lz/timedout)
+		timedout=yes
+	if not
+		timedout=no
+	status=$_ts
+}

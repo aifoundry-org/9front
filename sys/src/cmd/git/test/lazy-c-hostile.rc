@@ -1,0 +1,261 @@
+#!/bin/rc
+# git/fs -r: servers that cut off, lie, stall or flood
+# (scenarios C088-C092 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+# timed s cmd...: cmd ends in s seconds, with its status
+fn timed {
+	_s=$1
+	shift
+	rm -f $lz/tstat
+	{
+		$* >$lz/tout >[2=1]
+		echo $status >$lz/tstat
+	} &
+	_p=$apid
+	_i=0
+	while(test -e /proc/$_p && test $_i -lt $_s){
+		sleep 1
+		_i=`{echo $_i + 1 | hoc}
+	}
+	if(test -e /proc/$_p){
+		echo kill >/proc/$_p/note
+		echo '	still running after' $_s s
+		status=hung
+	}
+	if not{
+		_st=`{cat $lz/tstat >[2]/dev/null}
+		if(! test -f $lz/tstat)
+			_st='no status'
+		if(! ~ $#_st 0)
+			cat $lz/tout
+		status=$"_st
+	}
+}
+
+# stalled: ends the canned connections left hanging
+stalled=()
+fn unstall {
+	if(test -f $lz/stall.pid)
+		stalled=($stalled `{cat $lz/stall.pid})
+	for(_p in $stalled)
+		if(test -e /proc/$_p)
+			echo kill >/proc/$_p/note
+	stalled=()
+	rm -f $lz/stall.pid
+}
+fn sigexit {
+	unstall
+}
+
+echo @@ cut off @@
+# C088
+srv b
+dd -if /dev/random -bs 8192 -count 25 -of $lz/srv/b/big >[2]/dev/null
+commit b one small s
+m=$lz/mnt/b
+creset
+cmnt b
+cat $m/HEAD/tree/big >/dev/null
+umnt b
+check 'C088 recorded the pack of big' test `{wc -c <$lz/cap/1/3} -gt 100000
+dd -if $lz/cap/1/3 -bs 2000 -count 1 >$lz/case >[2]/dev/null
+for(cut in 2000 100000){
+	dd -if $lz/cap/1/3 -bs $cut -count 1 >$lz/case.$cut >[2]/dev/null
+}
+for(cut in 2000 100000){
+	fresh b
+	creset
+	canned 1 3 $lz/case.$cut
+	touch $lz/canned/1/end.3
+	cmnt b
+	check 'C088 cut at '^$cut^': error' timed 30 unreadable $m/HEAD/tree/big
+	check 'C088 cut at '^$cut^': nothing half made' nopartial b
+	check 'C088 cut at '^$cut^': again' same $m/HEAD/tree/big cat $lz/srv/b/big
+	check 'C088 cut at '^$cut^': fsck' fsck b
+	umnt b
+}
+
+echo @@ lies @@
+# C089 (a): the pack lacks what was asked for
+srv l
+commit l one a a b b
+commit l two a aa
+old=`{R l rev-parse HEAD}
+R l reset -q --hard HEAD~1
+commit l three c c
+bb=`{R l rev-parse HEAD:b}
+echo $bb | R l pack-objects -q --stdout >$lz/b.pack
+packresp $lz/b.pack >$lz/case
+m=$lz/mnt/l
+creset
+canned 1 3 $lz/case
+cmnt l
+ah=`{R l rev-parse HEAD:a}
+check 'C089 blob not sent: a errs' unreadable $m/HEAD/tree/a
+check 'C089 blob not sent: the error names it' grep -s '^error .*'^$ah $m/ctl
+check 'C089 blob not sent: a again' same $m/HEAD/tree/a echo a
+check 'C089 blob not sent: b came anyway' delta l 0 cat $m/HEAD/tree/b
+umnt l
+# a commit asked for by hash, not sent
+fresh l
+creset
+canned 1 3 $lz/case
+cmnt l
+check 'C089 commit not sent: errs' unreadable $m/object/$old/msg
+check 'C089 commit not sent: survives' alive l
+cat $m/object/$old/msg >[2=1] | sed 's/^/	second read: /'
+grep '^error' $m/ctl | sed 's/^/	ctl: /'
+check 'C089 commit not sent: again' same $m/object/$old/msg echo two
+umnt l
+
+# C089 (b): all of history instead of deepen 1
+srv h
+for(i in 1 2 3 4)
+	commit h c$i f$i $i
+tip=`{R h rev-parse HEAD}
+echo HEAD | R h pack-objects -q --revs --stdout --filter'=blob:none' >$lz/all.pack
+{
+	pkt shallow-info 'shallow '^$tip 0001
+	packresp $lz/all.pack
+} >$lz/case
+m=$lz/mnt/h
+creset
+canned 1 2 $lz/case
+cmnt h
+check 'C089 whole history: HEAD' same $m/HEAD/msg echo c4
+check 'C089 whole history: .git/shallow as shallow-info, or empty' oneof $tip `{shallow h}
+check 'C089 whole history: fsck' fsck h
+check 'C089 whole history: the root from the pack, no fetch' delta h 0 cat $m/object/`{R h rev-list --max-parents'=0' HEAD}^/msg
+umnt h
+# and without shallow-info at all
+fresh h
+packresp $lz/all.pack >$lz/case
+creset
+canned 1 2 $lz/case
+cmnt h
+check 'C089 no shallow-info: HEAD' same $m/HEAD/msg echo c4
+check 'C089 no shallow-info: fsck' fsck h
+umnt h
+
+echo @@ the empty tree @@
+# C090: the empty tree is known, whether sent or not
+srv et
+R et commit -q --allow-empty -m empty
+m=$lz/mnt/et
+mnt et
+check 'C090 empty tree: listed' isempty $m/HEAD/tree
+umnt et
+c=`{R et rev-parse HEAD}
+echo $c | R et pack-objects -q --stdout >$lz/c.pack
+{
+	pkt shallow-info 'shallow '^$c 0001
+	packresp $lz/c.pack
+} >$lz/case
+fresh et
+creset
+canned 1 2 $lz/case
+cmnt et
+check 'C090 empty tree not sent: HEAD' same $m/HEAD/msg echo empty
+check 'C090 empty tree not sent: listed' timed 30 isempty $m/HEAD/tree
+check 'C090 empty tree not sent: survives' alive et
+umnt et
+
+echo @@ stalls @@
+# C091
+srv s
+commit s one x x y y
+m=$lz/mnt/s
+creset
+mkdir -p $lz/canned/1
+touch $lz/canned/1/stall.2
+cmnt s
+cat $m/HEAD/tree/x >$lz/x.out >[2]/dev/null &
+reader=$apid
+sleep 3
+check 'C091 the read is stuck' test -e /proc/$reader
+check 'C091 ctl answers meanwhile' timed 10 grep -s '^remote ' $m/ctl
+check 'C091 cached commit answers' timed 10 same $m/HEAD/msg echo one
+check 'C091 the branch list answers' timed 10 ls $m/branch/heads
+echo kill >/proc/$reader/note
+for(_i in 1 2 3 4 5)
+	if(test -e /proc/$reader)
+		sleep 1
+check 'C091 the reader goes' no test -e /proc/$reader
+unstall
+sleep 2
+check 'C091 once the server is gone: ctl' timed 30 grep -s '^remote ' $m/ctl
+check 'C091 fetch then' timed 30 ctlfetch s
+check 'C091 x reads after' timed 30 same $m/HEAD/tree/x echo x
+check 'C091 survives' alive s
+umnt s
+
+echo @@ floods @@
+# C092: many refs
+srv f
+commit f one a a
+M=`{R f rev-parse HEAD}
+{
+	pkt $M^' HEAD symref-target:refs/heads/main' $M^' refs/heads/main'
+	awk -v 'h='$M 'BEGIN { for(i = 0; i < 20000; i++){ s = h " refs/heads/b" i; printf "%04x%s\n", length(s) + 5, s } }'
+	echo -n 0000
+} >$lz/many
+m=$lz/mnt/f
+creset
+canned 1 1 $lz/many
+check 'C092 20001 refs: mount ends' timed 150 cmnt f
+if(test -f $m/ctl){
+	n=`{ls $m/branch/heads | wc -l}
+	if(~ $n 20001)
+		check 'C092 20001 refs: all listed' eq 20001 $n
+	if not
+		check 'C092 20001 refs: or an error' grep -s '^error ' $m/ctl
+	check 'C092 20001 refs: a file' same $m/HEAD/tree/a echo a
+	umnt f
+}
+# a 65516-byte progress line before the pack
+fresh f
+ah=`{R f rev-parse HEAD:a}
+echo $ah | R f pack-objects -q --stdout >$lz/a.pack
+{
+	pkt packfile
+	awk 'BEGIN { printf "%04x%c", 65520, 2; for(i = 0; i < 65515; i++) printf "x" }'
+	bandpack $lz/a.pack
+	echo -n 0000
+} >$lz/case
+creset
+canned 1 3 $lz/case
+cmnt f
+check 'C092 longest progress line: a' timed 30 same $m/HEAD/tree/a echo a
+umnt f
+# endless progress
+cat >$lz/flood <<'!'
+#!/bin/rc
+echo $pid $csshpid >/n/lazy/stall.pid
+git-upload-pack --stateless-rpc $p >/dev/null >[2]/dev/null
+awk 'BEGIN { printf "%04xpackfile\n", 13 }'
+while()
+	awk 'BEGIN { for(i = 0; i < 100; i++) printf "%04x%cprogress %d\r", 16, 2, i % 10 }'
+!
+fresh f
+creset
+mkdir -p $lz/canned/1
+cp $lz/flood $lz/canned/1/hook.3
+cmnt f
+cat $m/HEAD/tree/a >/dev/null >[2]/dev/null &
+reader=$apid
+sleep 5
+check 'C092 endless progress: ctl answers' timed 10 grep -s '^remote ' $m/ctl
+echo kill >/proc/$reader/note
+for(_i in 1 2 3 4 5)
+	if(test -e /proc/$reader)
+		sleep 1
+check 'C092 endless progress: the reader goes' no test -e /proc/$reader
+unstall
+check 'C092 endless progress: a after' timed 60 same $m/HEAD/tree/a echo a
+check 'C092 endless progress: survives' alive f
+umnt f
+
+finish

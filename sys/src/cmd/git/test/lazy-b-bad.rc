@@ -1,0 +1,201 @@
+#!/bin/rc
+# git/fs -r: objects git/fs might choke on (scenarios B026 (no
+# body), B025, B014, B015, and the B009 links above the root);
+# the riskiest last, as a crash fails all later checks
+
+. ./lazyutil.rc
+
+fn pf {
+	/bin/ape/sh -c 'printf "$@"' pf $*
+}
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+fn names {
+	ls -Q $1 | sed 's,.*/,,'
+}
+
+fn lnk {
+	_l=`{echo -n $2 | R $1 hash-object -w --stdin}
+	R $1 update-index --add --cacheinfo 120000','$_l','$3
+}
+
+# alive name: git/fs still answers
+fn alive {
+	nonempty `{ctl $1 fetches}
+}
+
+GIT_AUTHOR_DATE='1112911993 +0000'
+GIT_COMMITTER_DATE='1112911993 +0000'
+
+echo @@ commit without a body @@
+# B026
+mkrepo nobody
+commit nobody base foo.t foo
+t=`{R nobody rev-parse 'HEAD^{tree}'}
+pf 'tree %s\nauthor A U Thor <author@example.com> 1112911993 +0000\ncommitter C O Mitter <committer@example.com> 1112911993 +0000\n' $t >$lz/c
+R nobody update-ref refs/heads/nobl `{R nobody hash-object --literally -w -t commit $lz/c}
+pf 'tree %s\nauthor A U Thor <author@example.com> 1112911993 +0000\ncommitter C O Mitter <committer@example.com> 1112911993 +0000' $t >$lz/c
+R nobody update-ref refs/heads/nonl `{R nobody hash-object --literally -w -t commit $lz/c}
+mnt nobody
+h=$lz/mnt/nobody/branch/heads
+for(b in nobl nonl){
+	check 'B026 '^$b^' msg empty' eq 0 `{cat $h/$b/msg | wc -c}
+	check 'B026 '^$b^' committer' same $h/$b/committer echo 'C O Mitter <committer@example.com>'
+	check 'B026 '^$b^' tree' same $h/$b/tree/foo.t echo foo
+}
+check 'B026 survives' alive nobody
+umnt nobody
+
+echo @@ corrupt idents and dates @@
+# B025
+mkrepo corrupt
+commit corrupt foo foo.t foo
+R corrupt cat-file commit HEAD >$lz/orig
+fn munge {
+	/bin/ape/sed $1 $lz/orig >$lz/c
+	R corrupt update-ref refs/heads/$2 `{R corrupt hash-object --literally -w -t commit $lz/c}
+}
+# the files take the committer's date, so both are spoilt
+fn mungedate {
+	munge 's/^\(author .*>\) [0-9]*/\1 '^$1^'/; s/^\(committer .*>\) [0-9]*/\1 '^$1^'/' $2
+}
+munge 's/>/>-<>/' bad-email
+mungedate totally_bogus bad-date
+mungedate 18446744073709551617 bad-overflow
+mungedate 18446744073709551614 bad-timet
+mungedate 999999999999999999 bad-future
+munge 's/>.*/>    /' bad-ws
+munge 's/>.*/>   '^`{pf '\013'}^'/' bad-vt
+munge 's/^author .*/author A U Thor <a@b> 1112911993/' bad-notz
+munge 's/^author .*/author A U Thor/' bad-noemail
+munge 's/^author .*/author/' bad-empty
+munge 's/^author .*/author '^`{seq -f a 1 600 | tr -d '\012'}^' <a@b> 1112911993 +0000/' bad-long
+munge 's/^committer .*/committer '^`{seq -f c 1 2000 | tr -d '\012'}^' <c@d> 1112911993 +0000/' bad-longc
+bad=(bad-email bad-date bad-overflow bad-timet bad-future bad-ws bad-vt bad-notz bad-noemail bad-empty bad-long bad-longc)
+mnt corrupt
+h=$lz/mnt/corrupt/branch/heads
+w=`{R corrupt for-each-ref --format'=%(refname:strip=2)' refs/heads}
+check 'B025 all listed' eq $"w `{names $h}
+for(b in $bad){
+	check 'B025 '^$b^' msg' same $h/$b/msg echo foo
+	check 'B025 '^$b^' tree' same $h/$b/tree/foo.t echo foo
+	check 'B025 '^$b^' stat' eval 'ls -l $h/$b >/dev/null'
+	check 'B025 '^$b^' author read' eval 'cat $h/$b/author $h/$b/committer >/dev/null'
+	check 'B025 '^$b^' alive' alive corrupt
+}
+check 'B025 broken email verbatim' same $h/bad-email/author echo 'A U Thor <author@example.com>-<>'
+check 'B025 good committer kept' eval 'grep -s ''^C O Mitter <committer@example.com>'' $h/bad-email/committer'
+check 'B025 no timezone' same $h/bad-notz/author echo 'A U Thor <a@b>'
+check 'B025 no timezone time' eq 1112911993 `{mtime $h/bad-notz/tree/foo.t | awk '{print $1}'}
+check 'B025 long name kept' eval 'grep -s ''^aaaaaaaaaaaaaaaaaaaaaaaa'' $h/bad-long/author'
+check 'B025 long committer kept' eval 'grep -s ''^cccccccccccccccc'' $h/bad-longc/committer'
+# git-scm shows dates it cannot use as 0 (t4212): so must git/fs
+for(b in bad-date bad-overflow bad-timet)
+	check 'B025 '^$b^' time is 0' eq 0 `{mtime $h/$b/tree/foo.t | awk '{print $1}'}
+check 'B025 ctl' alive corrupt
+umnt corrupt
+
+echo @@ duplicate tree entries @@
+# B014
+mkrepo dup
+commit dup base f f
+one=`{echo one | R dup hash-object -w --stdin}
+two=`{echo two | R dup hash-object -w --stdin}
+inr=`{pf '100644 blob %s\tinner\n100644 blob %s\tinner\n' $one $two | R dup mktree}
+in2=`{pf '100644 blob %s\tinner\n100644 blob %s\tinner\n' $two $one | R dup mktree}
+root=`{pf '040000 tree %s\touter\n040000 tree %s\touter\n100644 blob %s\tfile\n100644 blob %s\tfile\n' $inr $in2 $one $two | R dup mktree}
+R dup update-ref refs/heads/dup `{R dup commit-tree $root -m dup}
+mnt dup
+d=$lz/mnt/dup/branch/heads/dup/tree
+w=`{R dup ls-tree --name-only dup}
+check 'B014 listing as stored' eq $"w `{ls -nQ $d | sed 's,.*/,,'}
+check 'B014 outer listed' eval 'ls -l $d/outer >/dev/null'
+check 'B014 inner listing' eq 'inner inner' `{ls -nQ $d/outer | sed 's,.*/,,'}
+check 'B014 inner reads one of them' eval 'grep -s ''^(one|two)$'' $d/outer/inner'
+check 'B014 file reads the first' same $d/file echo one
+check 'B014 survives' alive dup
+umnt dup
+
+echo @@ objects missing on the server @@
+# B015 (a)
+mkrepo bogus
+commit bogus base f f
+bar=`{echo bar | R bogus hash-object -w --stdin}
+bt=`{pf '100644 blob 0000000000000000000000000000000000000000\tfoo\n100644 blob %s\tok\n' $bar | R bogus mktree --missing}
+R bogus update-ref refs/heads/bogus `{R bogus commit-tree $bt -m bogus}
+mnt bogus
+b=$lz/mnt/bogus/branch/heads/bogus/tree
+check 'B015 bogus branch there' test -d $b
+check 'B015 bogus listing names both' eq 'foo ok' `{ls -Q $b >[2]/dev/null | sed 's,.*/,,'}
+check 'B015 ok reads' same $b/ok echo bar
+check 'B015 null blob fails' no cat $b/foo
+check 'B015 error in ctl' nonempty `{ctl bogus error}
+check 'B015 survives' same $b/ok echo bar
+check 'B015 other branch fine' same $lz/mnt/bogus/HEAD/tree/f echo f
+umnt bogus
+
+# B015 (b)
+mkrepo full
+commit full base a 1 b 2 sub/c 3
+hb=`{R full rev-parse HEAD:b}
+hs=`{R full rev-parse HEAD:sub}
+G init -q -b main --bare $lz/srv/noblob
+G -C $lz/srv/noblob config uploadpack.allowFilter true
+R full rev-list --objects --all | grep -v $hb | R full pack-objects -q $lz/srv/noblob/objects/pack/p >/dev/null
+G -C $lz/srv/noblob update-ref refs/heads/main `{R full rev-parse HEAD}
+check 'B015 server lacks b' no G -C $lz/srv/noblob cat-file -e $hb
+mnt noblob
+m=$lz/mnt/noblob
+check 'B015 a reads' same $m/HEAD/tree/a echo 1
+check 'B015 b fails' no cat $m/HEAD/tree/b
+check 'B015 b error in ctl' nonempty `{ctl noblob error}
+check 'B015 sub/c reads' same $m/HEAD/tree/sub/c echo 3
+f=`{fetches noblob}
+check 'B015 listing with b' eval 'ls -l $m/HEAD/tree >/dev/null >[2=1]; status=()'
+check 'B015 a still reads' same $m/HEAD/tree/a echo 1
+check 'B015 fetch counter sane' eval 'test `{fetches noblob} -ge $f'
+check 'B015 cache fsck' G -C $lz/cache/noblob fsck --no-progress
+umnt noblob
+
+G init -q -b main --bare $lz/srv/notree
+G -C $lz/srv/notree config uploadpack.allowFilter true
+R full rev-list --objects --all | grep -v $hs | R full pack-objects -q $lz/srv/notree/objects/pack/p >/dev/null
+G -C $lz/srv/notree update-ref refs/heads/main `{R full rev-parse HEAD}
+mnt notree
+m=$lz/mnt/notree
+check 'B015 missing tree: ctl' alive notree
+check 'B015 missing tree: error' nonempty `{ctl notree error}
+check 'B015 missing tree: sub fails' no ls $m/HEAD/tree/sub
+check 'B015 missing tree: still alive' alive notree
+umnt notree
+
+echo @@ links above the root @@
+# B009
+mkrepo up
+echo x >$lz/srv/up/x
+R up add x
+lnk up .. dotdot
+lnk up ../x up1
+lnk up ../../x up2
+lnk up ../../../../../../../../x up8
+lnk up ../../../../../../../../x d/up8
+lnk up ../../../../../../../../../../../../../../../../../../../../x d/e/up20
+R up commit -q -m up
+mnt up
+t=$lz/mnt/up/HEAD/tree
+check 'B009 dotdot not followed' same $t/dotdot echo -n ..
+check 'B009 up1' same $t/up1 echo -n ../x
+check 'B009 alive after up1' alive up
+check 'B009 up2' same $t/up2 echo -n ../../x
+check 'B009 alive after up2' alive up
+check 'B009 up8' same $t/up8 echo -n ../../../../../../../../x
+check 'B009 alive after up8' alive up
+check 'B009 d/up8' same $t/d/up8 echo -n ../../../../../../../../x
+check 'B009 d/e/up20 listing' eval 'ls -l $t/d/e >/dev/null'
+check 'B009 alive at the end' alive up
+umnt up
+
+finish

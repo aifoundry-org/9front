@@ -1,0 +1,242 @@
+#!/bin/rc
+# git/fs -r: refs and HEAD of the remote
+# (scenarios C023-C034 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+echo @@ HEAD @@
+# C023
+srv h
+commit h one
+R h branch another
+R h symbolic-ref HEAD refs/heads/another
+m=$lz/mnt/h
+mnt h
+check 'C023 ctl names the branch of HEAD' eq heads/another `{ctl h branch}
+check 'C023 HEAD of the cache' eq 'ref: refs/heads/another' `{cat $lz/cache/h/.git/HEAD}
+umnt h
+
+# C024
+srv d
+for(c in one two three)
+	commit d $c
+R d tag two HEAD~1
+R d checkout -q --orphan o
+commit d orphan
+orphan=`{R d rev-parse HEAD}
+R d checkout -q main
+R d branch -D o >/dev/null
+m=$lz/mnt/d
+for(c in 'main^0 three' 'two^0 two' 'main~2 one' $orphan^' orphan'){
+	c=`{echo $c}
+	R d checkout -q $c(1)
+	fresh d
+	mnt d
+	check 'C024 detached at '^$c(1) same $m/HEAD/msg echo $c(2)
+	check 'C024 its hash' eq `{R d rev-parse HEAD} `{cat $m/HEAD/hash}
+	check 'C024 no branch in ctl' no grep -s '^branch heads/' $m/ctl
+	check 'C024 the cache''s HEAD is detached too' eq `{R d rev-parse HEAD} `{cat $lz/cache/d/.git/HEAD}
+	umnt d
+}
+
+# C025
+G -c init.defaultBranch'=mydefaultbranch' init -q --bare $lz/srv/v
+R v config uploadpack.allowFilter true
+m=$lz/mnt/v
+mnt v
+check 'C025 empty repository mounts' test -f $m/ctl
+check 'C025 no branches' isempty $m/branch/heads
+check 'C025 no HEAD commit' no test -f $m/HEAD/msg
+check 'C025 unborn branch in ctl' eq heads/mydefaultbranch `{ctl v branch}
+check 'C025 survives' grep -s '^remote ' $m/ctl
+G init -q -b x $lz/work
+G -C $lz/work commit -q --allow-empty -m A
+G -C $lz/work push -q $lz/srv/v x:mydefaultbranch
+echo fetch >$m/ctl
+check 'C025 first commit after fetch' same $m/HEAD/msg echo A
+umnt v
+rm -rf $lz/work
+R v config lsrefs.unborn ignore
+R v update-ref -d refs/heads/mydefaultbranch
+fresh v
+mnt v
+check 'C025 lsrefs.unborn ignore: no branches' isempty $m/branch/heads
+check 'C025 lsrefs.unborn ignore: survives' grep -s '^remote ' $m/ctl
+umnt v
+
+# C026
+srv u
+R u checkout -q -b branchwithstuff
+commit u stuff
+R u tag t
+R u update-ref refs/notbranch/alsonottag HEAD
+R u symbolic-ref HEAD refs/heads/mydefaultbranch
+m=$lz/mnt/u
+mnt u
+check 'C026 HEAD to no branch: no HEAD' no test -f $m/HEAD/msg
+check 'C026 the branch reads' same $m/branch/heads/branchwithstuff/msg echo stuff
+check 'C026 ctl names the unborn branch' eq heads/mydefaultbranch `{ctl u branch}
+umnt u
+R u branch -q -D branchwithstuff
+R u tag -d t >/dev/null
+fresh u
+mnt u
+check 'C026 only refs/notbranch: no branches' isempty $m/branch/heads
+check 'C026 no tags' isempty $m/branch/tags
+check 'C026 notbranch is not mirrored' eq 'heads tags' `{ls $m/branch | sed 's,.*/,,'}
+check 'C026 survives' grep -s '^remote ' $m/ctl
+umnt u
+
+echo @@ which refs @@
+# C027
+srv o
+commit o one
+R o tag one
+R o update-ref refs/for/refs/heads/main HEAD
+commit o two
+commit o three
+R o update-ref refs/foo HEAD~1
+R o update-ref refs/remotes/origin/main HEAD~2
+R o symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+m=$lz/mnt/o
+mnt o
+check 'C027 main is main' same $m/branch/heads/main/msg echo three
+check 'C027 only heads and tags' eq 'heads tags' `{ls $m/branch | sed 's,.*/,,'}
+check 'C027 one branch' eq main `{ls $m/branch/heads | sed 's,.*/,,'}
+check 'C027 the cache has only them' eq 'refs/heads/main refs/tags/one' `{G -C $lz/cache/o for-each-ref --format'=%(refname)'}
+umnt o
+
+# C028
+srv f
+commit f one
+R f branch dir/file
+R f branch feature/x/y
+m=$lz/mnt/f
+mnt f
+check 'C028 dir/file' same $m/branch/heads/dir/file/msg echo one
+commit f two
+R f branch -D dir/file >/dev/null
+R f branch dir
+echo fetch >$m/ctl
+check 'C028 dir is now a branch' same $m/branch/heads/dir/msg echo two
+check 'C028 dir/file is gone' no test -e $m/branch/heads/dir/file
+check 'C028 feature/x/y' same $m/branch/heads/feature/x/y/msg echo one
+want=`{R f show-ref --heads | sort}
+check 'C028 git-scm agrees' eq $"want `{G -C $lz/cache/f show-ref --heads | sort}
+umnt f
+
+# C029
+srv p
+commit p one
+h=`{R p rev-parse HEAD}
+awk -v 'h='$h 'BEGIN {
+	for(i = 0; i < 1000; i++)
+		printf "%s refs/heads/branch%03d\n", h, i
+	for(i = 1; i <= 2000; i++)
+		printf "%s refs/tags/tag%d\n", h, i
+}' >>$lz/srv/p/.git/packed-refs
+m=$lz/mnt/p
+mnt p
+check 'C029 1001 branches' eq 1001 `{ls $m/branch/heads | wc -l}
+check 'C029 2000 tags' eq 2000 `{ls $m/branch/tags | wc -l}
+check 'C029 one fetch for them all' eq 1 `{fetches p}
+check 'C029 branch999' same $m/branch/heads/branch999/msg echo one
+check 'C029 fetch with no change fetches nothing' delta p 0 ctlfetch p
+check 'C029 and again' delta p 0 ctlfetch p
+check 'C029 still there' eq 2000 `{ls $m/branch/tags | wc -l}
+umnt p
+
+echo @@ tags @@
+# C030
+srv t
+commit t c
+R t tag light
+R t tag -a -m annot annotated
+R t tag -a -m inner innertmp
+inner=`{R t rev-parse innertmp}
+R t -c advice.nestedTag'=false' tag -a -m outer outer $inner
+R t tag -d innertmp >/dev/null
+m=$lz/mnt/t
+mnt t
+for(g in light annotated outer)
+	check 'C030 tag '^$g same $m/branch/tags/$g/msg echo c
+check 'C030 the inner tag is in the cache' eq tag `{G -C $lz/cache/t cat-file -t $inner}
+check 'C030 object/inner reads or errs' orfail $m/object/$inner `{R t cat-file tag $inner}
+check 'C030 survives' alive t
+umnt t
+
+# C032
+srv s
+commit s one
+R s symbolic-ref refs/heads/release refs/heads/main
+R s symbolic-ref refs/heads/dangling refs/heads/does-not-exist
+m=$lz/mnt/s
+mnt s >[2]$lz/err
+check 'C032 no errors at the start' no test -s $lz/err
+check 'C032 symref branch is main' eq `{R s rev-parse main} `{cat $m/branch/heads/release/hash}
+check 'C032 dangling is left out' eq 'main release' `{ls $m/branch/heads | sed 's,.*/,,'}
+umnt s
+
+# C033: hidden refs are not shown; protocol v2 lets
+# their objects be wanted all the same
+srv x
+commit x 1
+R x tag one
+commit x 2
+R x update-ref refs/hidden/one HEAD~1
+R x config uploadpack.hideRefs refs/tags
+R x config --add uploadpack.hideRefs refs/hidden
+m=$lz/mnt/x
+mnt x
+check 'C033 hidden tags' isempty $m/branch/tags
+check 'C033 object of a hidden ref' same $m/object/`{R x rev-parse refs/hidden/one}^/msg echo 1
+check 'C033 survives' alive x
+umnt x
+
+# C034: the ssh of the canned gitwire sets GIT_NAMESPACE
+srv n
+commit n one
+commit n two
+R n update-ref refs/namespaces/ns/refs/heads/main HEAD~1
+R n update-ref refs/namespaces/ns/refs/heads/two HEAD
+R n symbolic-ref refs/namespaces/ns/HEAD refs/namespaces/ns/refs/heads/two
+echo ns >$lz/namespace
+m=$lz/mnt/n
+cmnt n
+check 'C034 branches of the namespace' eq 'main two' `{ls $m/branch/heads | sed 's,.*/,,'}
+check 'C034 main' same $m/branch/heads/main/msg echo one
+check 'C034 HEAD' same $m/HEAD/msg echo two
+check 'C034 ctl' eq heads/two `{ctl n branch}
+check 'C034 nothing of the namespaces' oneof 'refs/heads/main refs/heads/two' `{G -C $lz/cache/n for-each-ref --format'=%(refname)'}
+umnt n
+rm $lz/namespace
+
+# C031: last, as gitfs may not take refs to blobs and trees
+srv b
+commit b c
+blob=`{echo hello blob | R b hash-object -w --stdin}
+R b tag -a -m 'tag -> blob' tag-to-blob $blob
+R b tag myblob $blob
+tree=`{echo '100644 blob '^$blob^'	file' | R b mktree}
+R b tag -a -m 'tag -> tree' tag-to-tree $tree
+blob2=`{echo second blob | R b hash-object -w --stdin}
+R b tag -a -m inner inner2 $blob2
+R b -c advice.nestedTag'=false' tag -a -m 'tag -> tag' tag-to-tag inner2
+R b tag -d inner2 >/dev/null
+m=$lz/mnt/b
+mnt b
+check 'C031 mount with refs to non-commits' same $m/HEAD/msg echo c
+check 'C031 tags listed' eq 'myblob tag-to-blob tag-to-tag tag-to-tree' `{ls $m/branch/tags | sed 's,.*/,,'}
+check 'C031 ls -l of the tags' eq 4 `{ls -l $m/branch/tags | wc -l}
+check 'C031 blob tag is not a directory' no test -d $m/branch/tags/myblob
+check 'C031 annotated blob tag is not a directory' no test -d $m/branch/tags/tag-to-blob
+check 'C031 blob tag reads as the blob, or errs' orfail $m/branch/tags/myblob hello blob
+check 'C031 annotated blob tag' orfail $m/branch/tags/tag-to-blob hello blob
+check 'C031 tag to tag to blob' orfail $m/branch/tags/tag-to-tag second blob
+check 'C031 tree tag is a directory, or errs' lsorfail $m/branch/tags/tag-to-tree file
+check 'C031 the blob, even with blob:none' eq blob `{G -C $lz/cache/b cat-file -t $blob}
+check 'C031 survives' alive b
+umnt b
+
+finish

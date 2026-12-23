@@ -1,0 +1,484 @@
+#!/bin/rc
+# git/fs -r: the packs a server sends, and broken servers
+# (scenarios C048, C054-C061 and C090 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+# vpack idx: git-scm's verify-pack -v lines of the objects
+fn vpack {
+	G verify-pack -v $1 | grep '^[0-9a-f]+ '
+}
+
+# entry pack idx hash: the bytes of the object in the pack
+fn entry {
+	_l=`{vpack $2 | awk '$1 == "'$3'"'}
+	dd -if $1 -bs 1 -skip $_l(5) -count $_l(4) >[2]/dev/null
+}
+
+# hdrlen size: the length of a pack entry header for size
+fn hdrlen {
+	awk -v 's='$1 'BEGIN { n = 1; s = int(s / 16); while(s > 0){ n++; s = int(s / 128) } print n }'
+}
+
+# mkpack out n entry...: a pack of n objects from entry files
+fn mkpack {
+	_o=$1
+	_n=$2
+	shift 2
+	{
+		echo -n PACK
+		raw 0000000200000000000000000000000000000000 >$lz/rawhdr
+		dd -if $lz/rawhdr -bs 8 -count 1 >[2]/dev/null
+		cat $*
+		raw 0000000000000000000000000000000000000000
+	} >$_o
+	fixpack $_o $_n
+}
+
+# thin out repo revs...: a pack with REF_DELTAs, with its
+# bases appended by index-pack, as out.pack and out.idx
+fn thin {
+	_o=$1
+	_r=$2
+	shift 2
+	echo $* | tr ' ' '\012' | R $_r pack-objects -q --revs --thin --stdout --no-delta-base-offset >$_o.thin
+	R $_r index-pack --fix-thin --stdin $_o.pack <$_o.thin >/dev/null
+}
+
+# verifyall name: git-scm's verify-pack takes the cache's packs
+fn verifyall {
+	_vs=''
+	for(_i in $lz/cache/$1/.git/objects/pack/*.idx)
+		if(! G verify-pack $_i)
+			_vs=bad
+	status=$_vs
+}
+
+# timed s cmd...: cmd ends in s seconds, with its status
+fn timed {
+	_s=$1
+	shift
+	rm -f $lz/tstat
+	{
+		$* >$lz/tout >[2=1]
+		echo $status >$lz/tstat
+	} &
+	_p=$apid
+	_i=0
+	while(test -e /proc/$_p && test $_i -lt $_s){
+		sleep 1
+		_i=`{echo $_i + 1 | hoc}
+	}
+	if(test -e /proc/$_p){
+		echo kill >/proc/$_p/note
+		echo '	still running after' $_s s
+		status=hung
+	}
+	if not{
+		_st=`{cat $lz/tstat >[2]/dev/null}
+		if(! test -f $lz/tstat)
+			_st='no status'
+		if(! ~ $#_st 0)
+			cat $lz/tout
+		status=$"_st
+	}
+}
+
+echo @@ canned harness @@
+# C090: a replay of what upload-pack said gives the same
+srv h
+commit h one a a sub/b b
+m=$lz/mnt/h
+creset
+cmnt h
+cat $m/HEAD/tree/a >$lz/a.1
+umnt h
+check 'C090 recorded the advertisement, ls-refs, fetch and blob' test -s $lz/cap/1/3
+for(i in 1 2 3)
+	cp $lz/cap/1/$i $lz/rec.$i
+fresh h
+creset
+for(i in 1 2 3)
+	canned 1 $i $lz/rec.$i
+mv $lz/srv/h $lz/srv/h.away
+mkrepo h
+cmnt h
+check 'C090 replay: HEAD' same $m/HEAD/msg echo one
+check 'C090 replay: the file' same $m/HEAD/tree/a echo a
+check 'C090 replay: no error' no grep -s '^error ' $m/ctl
+umnt h
+rm -rf $lz/srv/h
+mv $lz/srv/h.away $lz/srv/h
+
+echo @@ deltas @@
+# C048: the server sends a blob as a REF_DELTA against a blob
+# the cache does not have
+srv t
+for(i in `{seq 100})
+	echo file $i >$lz/srv/t/file$i
+awk 'BEGIN { for(i = 0; i < 2000; i++) print "line", i, "of a file that deltas well" }' >$lz/srv/t/file1
+commit t c1
+echo one more line >>$lz/srv/t/file1
+commit t c2
+thin $lz/th t HEAD '^HEAD^'
+b2=`{R t rev-parse HEAD:file1}
+b1=`{R t rev-parse 'HEAD^:file1'}
+check 'C048 git-scm made a delta on the old blob' eq $b1 `{vpack $lz/th.idx | awk '$1 == "'$b2'" { print $7 }'}
+G init -q --bare $lz/empty
+check 'C048 git-scm needs the base too' no quiet G -C $lz/empty index-pack --stdin <$lz/th.thin
+rm -rf $lz/empty
+packresp $lz/th.thin >$lz/resp
+m=$lz/mnt/t
+creset
+canned 1 3 $lz/resp
+cmnt t
+# git/fs asks for no thin pack: such a pack, which
+# git-scm index-pack refuses as well, is an error
+check 'C048 ref-delta on a missing base: no file' timed 20 no cat $m/HEAD/tree/file1
+check 'C048 ref-delta on a missing base: error' timed 10 grep -s '^error ' $m/ctl
+check 'C048 no pack kept' no ls $lz/cache/t/.git/objects/pack/fs.*
+check 'C048 fsck' fsck t
+check 'C048 another file' timed 20 same $m/HEAD/tree/file2 echo file 2
+umnt t
+
+# C054
+srv d
+awk 'BEGIN { for(i = 0; i < 3000; i++) print "line", i, "of a file of a hundred kilobytes" }' >$lz/srv/d/f
+commit d 0
+for(i in `{seq 60}){
+	awk -v 'e='$i '{ if(NR == e * 47) print "edit", e; else print }' $lz/srv/d/f >$lz/f.new
+	mv $lz/f.new $lz/srv/d/f
+	R d commit -qam $i
+}
+R d repack -adfq --depth'=50' --window'=250'
+depth=`{vpack `{ls $lz/srv/d/.git/objects/pack/*.idx} | awk 'NF == 7 && $6 > m { m = $6 } END { print m + 0 }'}
+echo server chain depth $depth
+check 'C054 the server has long chains' test $depth -ge 40
+m=$lz/mnt/d
+mnt d
+check 'C054 ofs-delta chain: f' same $m/HEAD/tree/f R d cat-file blob HEAD:f
+for(k in 2 6 10 14 18 22 26 30){
+	c=`{R d rev-parse HEAD~$k}
+	prefetch d object/$c
+	check 'C054 f of HEAD~'^$k same $m/object/$c/tree/f R d cat-file blob $c:f
+}
+check 'C054 the cache''s packs verify' verifyall d
+umnt d
+# the same as REF_DELTAs, the old blobs coming with the new
+fresh d
+{
+	for(k in 0 1 2 3 4 5 6 7 8 9 10)
+		echo `{R d rev-parse HEAD~$k^:f} f
+} >$lz/blobs
+R d pack-objects -q --no-delta-base-offset --window'=250' --depth'=50' --stdout <$lz/blobs >$lz/ref.pack
+R d index-pack -o $lz/ref.idx $lz/ref.pack >/dev/null
+check 'C054 git-scm made ref deltas' test `{vpack $lz/ref.idx | awk 'NF == 7' | wc -l} -ge 5
+packresp $lz/ref.pack >$lz/resp
+creset
+canned 1 3 $lz/resp
+cmnt d
+check 'C054 ref-delta: f' same $m/HEAD/tree/f R d cat-file blob HEAD:f
+check 'C054 ref-delta: one blob fetch' eq 2 `{fetches d}
+for(k in 1 5 10){
+	c=`{R d rev-parse HEAD~$k}
+	check 'C054 ref-delta: f of HEAD~'^$k same $m/object/$c/tree/f R d cat-file blob $c:f
+}
+check 'C054 ref-delta: the old blobs came with it' incache d `{awk '{print $1}' $lz/blobs}
+check 'C054 ref-delta: fsck' fsck d
+umnt d
+
+# C055
+srv x
+commit x one a same b same c other
+X=`{R x rev-parse HEAD:a}
+echo $X | R x pack-objects -q $lz/one >$lz/one.name
+p=$lz/one-`{cat $lz/one.name}
+entry $p.pack $p.idx $X >$lz/ent.x
+mkpack $lz/dup.pack 2 $lz/ent.x $lz/ent.x
+G init -q --bare $lz/dupr
+check 'C055 git-scm takes the pack with X twice' quiet G -C $lz/dupr index-pack --stdin <$lz/dup.pack
+rm -rf $lz/dupr
+packresp $lz/dup.pack >$lz/resp
+m=$lz/mnt/x
+creset
+canned 1 3 $lz/resp
+cmnt x
+check 'C055 X twice in a pack: a' same $m/HEAD/tree/a echo same
+check 'C055 b is X too, nothing more' delta x 0 cat $m/HEAD/tree/b
+check 'C055 listing wants only c' dwants x 1 ls -l $m/HEAD/tree
+check 'C055 c' same $m/HEAD/tree/c echo other
+check 'C055 fsck' fsck x
+umnt x
+# the server sends X again with another blob
+fresh x
+O=`{R x rev-parse HEAD:c}
+echo $O | R x pack-objects -q $lz/two >$lz/two.name
+p2=$lz/two-`{cat $lz/two.name}
+entry $p2.pack $p2.idx $O >$lz/ent.o
+mkpack $lz/again.pack 2 $lz/ent.o $lz/ent.x
+packresp $lz/again.pack >$lz/resp
+creset
+canned 1 4 $lz/resp
+cmnt x
+check 'C055 a' same $m/HEAD/tree/a echo same
+check 'C055 X sent again with c: c' same $m/HEAD/tree/c echo other
+check 'C055 and a still' same $m/HEAD/tree/a echo same
+check 'C055 fsck after' fsck x
+umnt x
+
+# C056: broken deltas
+srv y
+commit y root r r
+awk 'BEGIN { for(i = 0; i < 2000; i++) print "line", i, "of a file that deltas well" }' >$lz/fA
+cp $lz/fA $lz/fB
+echo more >>$lz/fB
+# side has A then fwd B on it; main has B, then back A on it
+R y checkout -q -b side
+cp $lz/fA $lz/srv/y/f
+commit y A
+R y checkout -q -b fwd
+cp $lz/fB $lz/srv/y/f
+commit y fwdB
+R y checkout -q main
+cp $lz/fB $lz/srv/y/f
+commit y B
+R y checkout -q -b back
+cp $lz/fA $lz/srv/y/f
+commit y backA
+R y checkout -q main
+A=`{R y rev-parse side:f}
+B=`{R y rev-parse main:f}
+thin $lz/ba y fwd '^side'
+thin $lz/ab y back '^main'
+fn deltaof {
+	vpack $1.idx | awk '$1 == "'$2'" { print $7 }'
+}
+check 'C056 B is a delta of A' eq $A `{deltaof $lz/ba $B}
+check 'C056 A is a delta of B' eq $B `{deltaof $lz/ab $A}
+entry $lz/ba.pack $lz/ba.idx $B >$lz/ent.ba
+entry $lz/ab.pack $lz/ab.idx $A >$lz/ent.ab
+entry $lz/ba.pack $lz/ba.idx $A >$lz/ent.a
+sz=`{vpack $lz/ba.idx | awk '$1 == "'$B'" { print $3 }'}
+hl=`{hdrlen $sz}
+# (a) the base is no object at all
+{
+	dd -if $lz/ent.ba -bs 1 -count $hl
+	raw 0123456789abcdef0123456789abcdef01234567
+	dd -if $lz/ent.ba -bs 1 -skip `{echo $hl + 20 | hoc}
+} >$lz/ent.bad >[2]/dev/null
+mkpack $lz/nobase.pack 1 $lz/ent.bad
+# (b) A on B and B on A
+mkpack $lz/cycle.pack 2 $lz/ent.ba $lz/ent.ab
+# (c) the delta's size in its header is wrong
+h0=`{dd -if $lz/ent.ba -bs 1 -count 1 >[2]/dev/null | xd -1x | awk 'NR == 1 { print $2 }'}
+h1=`{echo $h0 | awk '{ v = 0; for(i = 1; i <= 2; i++) v = v * 16 + index("0123456789abcdef", substr($1, i, 1)) - 1; v = v - (v % 16) + ((v % 16) + 7) % 16; printf "%02x", v }'}
+{
+	cat $lz/ent.a
+	raw $h1^00000000000000000000000000000000000000 | dd -bs 1 -count 1
+	dd -if $lz/ent.ba -bs 1 -skip 1
+} >$lz/ent.size >[2]/dev/null
+mkpack $lz/size.pack 2 $lz/ent.size
+for(case in nobase cycle size){
+	rm -rf $lz/vr
+	G init -q --bare $lz/vr
+	check 'C056 git-scm refuses the '^$case^' pack' no quiet G -C $lz/vr index-pack --stdin <$lz/$case.pack
+}
+rm -rf $lz/vr
+m=$lz/mnt/y
+for(case in nobase cycle size){
+	fresh y
+	packresp $lz/$case.pack >$lz/resp
+	creset
+	canned 1 3 $lz/resp
+	cmnt y
+	check 'C056 '^$case^': error, no hang' timed 20 no cat $m/HEAD/tree/f
+	check 'C056 '^$case^': survives' timed 10 alive y
+	check 'C056 '^$case^': no pack of it kept' nopartial y
+	check 'C056 '^$case^': f after' timed 20 same $m/HEAD/tree/f R y cat-file blob HEAD:f
+	check 'C056 '^$case^': fsck' fsck y
+	umnt y
+}
+
+echo @@ broken servers @@
+# C057
+srv z
+R z config gc.auto 0
+commit z one file f other o sub/s s
+fb=`{R z rev-parse HEAD:file}
+rm -f `{loose z $fb}
+check 'C057 the server lost the blob' no quiet R z cat-file -e $fb
+m=$lz/mnt/z
+mnt z
+check 'C057 msg' same $m/HEAD/msg echo one
+check 'C057 the lost file errs' no cat $m/HEAD/tree/file
+check 'C057 with the server''s words' grep -s '^error .*'^$fb $m/ctl
+check 'C057 other file' same $m/HEAD/tree/other echo o
+check 'C057 listing shows the files' eq 'file other sub' `{ls $m/HEAD/tree | sed 's,.*/,,'}
+check 'C057 sub/s' same $m/HEAD/tree/sub/s echo s
+check 'C057 survives' alive z
+check 'C057 nothing half made' nopartial z
+umnt z
+# a lost tree
+srv z2
+R z2 config gc.auto 0
+commit z2 one top t sub/s s
+sb=`{R z2 rev-parse HEAD:sub}
+rm -f `{loose z2 $sb}
+m=$lz/mnt/z2
+quiet mnt z2
+check 'C057 lost tree: the commit fetch fails' grep -s '^error ' $m/ctl
+check 'C057 lost tree: HEAD/tree errs' no ls $m/HEAD/tree/sub
+check 'C057 lost tree: survives' alive z2
+check 'C057 lost tree: nothing half made' nopartial z2
+umnt z2
+
+# C058
+srv k
+awk 'BEGIN { for(i = 0; i < 3000; i++) print "line", i }' >$lz/srv/k/a
+commit k one b b
+R k repack -adq
+ab=`{R k rev-parse HEAD:a}
+kp=`{ls $lz/srv/k/.git/objects/pack/*.pack}
+ki=`{echo $kp | sed 's/\.pack$/.idx/'}
+m=$lz/mnt/k
+mnt k
+cp $kp $lz/k.pack
+off=`{G show-index <$ki | awk '$2 == "'$ab'" { print $1 }'}
+chmod +w $kp
+dd -if /dev/zero -bs 256 -count 1 >[2]/dev/null | dd -of $kp -bs 1 -oseek `{echo $off + 4 | hoc} -trunc 0 >[2]/dev/null
+check 'C058 git-scm sees it' no quiet R k cat-file blob $ab
+check 'C058 corrupt pack: error' unreadable $m/HEAD/tree/a
+check 'C058 survives' alive k
+check 'C058 nothing half made' nopartial k
+cp $lz/k.pack $kp
+check 'C058 after the fix' same $m/HEAD/tree/a R k cat-file blob HEAD:a
+umnt k
+# the idx
+fresh k
+mnt k
+cp $ki $lz/k.idx
+chmod +w $ki
+dd -if /dev/zero -bs 256 -count 1 >[2]/dev/null | dd -of $ki -bs 1 -oseek 1030 -trunc 0 >[2]/dev/null
+if(cat $m/HEAD/tree/a >$lz/out >[2]/dev/null)
+	check 'C058 corrupt idx: right bytes' same $lz/out R k cat-file blob HEAD:a
+if not
+	check 'C058 corrupt idx: error' grep -s '^error ' $m/ctl
+check 'C058 corrupt idx: survives' alive k
+cp $lz/k.idx $ki
+check 'C058 idx fixed' same $m/HEAD/tree/a R k cat-file blob HEAD:a
+check 'C058 fsck' fsck k
+umnt k
+
+# C059: the loose file of B holds A
+for(big in small big){
+	srv s
+	R s config gc.auto 0
+	commit s one a 'content of a' b 'content of b'
+	if(~ $big big){
+		dd -if /dev/random -bs 65536 -count 32 -of $lz/srv/s/b >[2]/dev/null
+		R s add b
+		R s commit -qm two
+	}
+	Bh=`{R s rev-parse HEAD:b}
+	Ah=`{R s rev-parse HEAD:a}
+	R s show HEAD:b >$lz/b.true
+	chmod +w `{loose s $Bh}
+	cp `{loose s $Ah} `{loose s $Bh}
+	m=$lz/mnt/s
+	mnt s
+	check 'C059 '^$big^': b is not served as a' no cmp -s $m/HEAD/tree/b $lz/srv/s/a
+	check 'C059 '^$big^': b errs' unreadable $m/HEAD/tree/b
+	if(nolazy G -C $lz/cache/s cat-file blob $Bh >$lz/bc >[2]/dev/null)
+		check 'C059 '^$big^': no wrong B in the cache' cmp $lz/bc $lz/b.true
+	check 'C059 '^$big^': survives' alive s
+	umnt s
+	rm -rf $lz/srv/s $lz/cache/s
+}
+
+echo @@ server layouts @@
+# C060: the same history, in six layouts
+fn history {
+	srv $1
+	R $1 config gc.auto 0
+	if(! test -f $lz/big.rnd)
+		dd -if /dev/random -bs 65536 -count 24 -of $lz/big.rnd >[2]/dev/null
+	cp $lz/big.rnd $lz/srv/$1/big
+	for(i in `{seq 20}){
+		commit $1 c$i d$i/e/f $i a/b/c/g $i top $i
+		if(~ $1 midx && ~ $i 2 4 6 8 10 12 14 16 18 19 20)
+			R $1 repack -q
+	}
+	R $1 branch gone HEAD~3
+	R $1 checkout -q gone
+	commit $1 extra gone/x x
+	R $1 checkout -q main
+}
+fn readall {
+	_m=$lz/mnt/$1
+	catall $_m/HEAD/tree
+	_c=`{cat $_m/HEAD/hash}
+	for(_i in 1 2 3 4 5){
+		_c=`{sed 1q $_m/object/$_c/parent}
+		cat $_m/object/$_c/msg
+	}
+	prefetch $1 object/$_c
+	catall $_m/object/$_c/tree
+	fetches $1
+}
+for(l in loose bitmap midx graph cruft limit){
+	history $l
+	switch($l){
+	case bitmap
+		R $l repack -adbq
+	case midx
+		R $l repack -q
+		R $l multi-pack-index write --bitmap
+	case graph
+		R $l repack -adq
+		R $l commit-graph write --reachable --changed-paths
+	case cruft
+		R $l repack -adq
+		R $l branch -q -D gone
+		R $l reflog expire --expire'=now' --all
+		R $l repack --cruft -dq
+	case limit
+		R $l -c pack.packSizeLimit'=1m' repack -adq
+	}
+	if(~ $l cruft)
+		echo -n
+	if not
+		R $l branch -q -D gone
+	mnt $l
+	readall $l >$lz/layout.$l
+	umnt $l
+}
+check 'C060 loose: no packs' eq 0 `{ls $lz/srv/loose/.git/objects/pack | wc -l}
+check 'C060 midx: twelve packs' test `{ls $lz/srv/midx/.git/objects/pack/*.pack | wc -l} -ge 12
+check 'C060 cruft: a cruft pack' test `{ls $lz/srv/cruft/.git/objects/pack/*.mtimes | wc -l} -ge 1
+check 'C060 limit: several packs' test `{ls $lz/srv/limit/.git/objects/pack/*.pack | wc -l} -ge 2
+for(l in bitmap midx graph cruft limit)
+	check 'C060 '^$l^' reads as loose' cmp $lz/layout.$l $lz/layout.loose
+
+# C061
+srv base
+commit base old o old
+G clone -q -s $lz/srv/base $lz/srv/al
+R al config uploadpack.allowFilter true
+R al config uploadpack.allowAnySHA1InWant true
+commit al new n new
+check 'C061 the server uses alternates' test -s $lz/srv/al/.git/objects/info/alternates
+mkdir -p $lz/srv/al/.git/objects/17 $lz/srv/al/.git/objects/abcd
+echo junk >$lz/srv/al/.git/objects/17/garbage
+echo junk >$lz/srv/al/.git/objects/pack/garbage
+m=$lz/mnt/al
+mnt al
+check 'C061 file from the alternate' same $m/HEAD/tree/o echo old
+check 'C061 new file' same $m/HEAD/tree/n echo new
+check 'C061 old commit' same $m/object/`{R al rev-parse HEAD~1}^/msg echo old
+check 'C061 no error' no grep -s '^error ' $m/ctl
+check 'C061 the cache has no alternates' no test -e $lz/cache/al/.git/objects/info/alternates
+check 'C061 fsck' fsck al
+umnt al
+
+finish

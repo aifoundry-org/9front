@@ -1,0 +1,147 @@
+#!/bin/rc
+# git/fs -r: path names (scenarios B017-B020)
+
+. ./lazyutil.rc
+
+fn pf {
+	/bin/ape/sh -c 'printf "$@"' pf $*
+}
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# ent repo name content: a mktree -z entry for a new blob
+fn ent {
+	_h=`{echo $3 | R $1 hash-object -w --stdin}
+	pf '100644 blob %s\t%s\0' $_h $2
+}
+
+# names dir: the names in a directory, in its order
+fn names {
+	ls -nQ $1 | sed 's,.*/,,'
+}
+
+echo @@ space, tab, newline, quotes @@
+# B017
+mkrepo fn
+ht='pathname	with HT'
+lf='pathname
+with LF'
+sub=`{ent fn empty '' | R fn mktree -z}
+{
+	ent fn 'pathname with SP' sp
+	ent fn $ht ht
+	ent fn $lf lf
+	ent fn 'trailing ' trail
+	ent fn 'a"q"b' quotes
+	ent fn 'back\slash' backslash
+	ent fn 'it''s' apostrophe
+	pf '040000 tree %s\t%s\0' $sub 'funny '
+} | R fn mktree -z >$lz/tree
+c=`{R fn commit-tree `{cat $lz/tree} -m funny}
+R fn update-ref refs/heads/main $c
+mnt fn
+t=$lz/mnt/fn/HEAD/tree
+names $t >$lz/got
+check 'B017 listing' same $lz/got echo 'a"q"b
+back\slash
+funny 
+it''s
+pathname with SP
+trailing '
+check 'B017 space' same $t/'pathname with SP' echo sp
+check 'B017 trailing space' same $t/'trailing ' echo trail
+check 'B017 quotes' same $t/'a"q"b' echo quotes
+check 'B017 backslash' same $t/'back\slash' echo backslash
+check 'B017 apostrophe' same $t/'it''s' echo apostrophe
+check 'B017 dir with trailing space' same $t/'funny /empty' echo ''
+check 'B017 tab name not shown' no test -e $t/$ht
+check 'B017 newline name not shown' no test -e $t/$lf
+check 'B017 survives' nonempty `{ctl fn fetches}
+check 'B017 siblings still read' same $t/'pathname with SP' echo sp
+umnt fn
+
+echo @@ utf-8 and invalid utf-8 @@
+# B018
+mkrepo u8
+s=$lz/srv/u8
+mkdir $s/d你好
+touch $s/d你好/f再见
+echo c >$s/¢
+echo d >$s/another¢
+R u8 add .
+R u8 commit -q -m utf8
+c1=`{pf 'aaa-\302\237\302\237\302\237-aaa'}
+bad=`{pf 'aaa-\300-aaa'}
+{
+	R u8 ls-tree -z HEAD
+	ent u8 $c1 c1
+} | R u8 mktree -z >$lz/tree
+c=`{R u8 commit-tree `{cat $lz/tree} -p HEAD -m c1}
+R u8 update-ref refs/heads/main $c
+{
+	ent u8 ok ok
+	ent u8 $bad bad
+} | R u8 mktree -z >$lz/tree
+c=`{R u8 commit-tree `{cat $lz/tree} -m badutf}
+R u8 update-ref refs/heads/badutf $c
+mnt u8
+t=$lz/mnt/u8/HEAD/tree
+w=`{R u8 -c core.quotepath'=false' ls-tree --name-only HEAD}
+check 'B018 names as git' eq $"w `{names $t}
+check 'B018 sub dir' eq f再见 `{names $t/d你好}
+check 'B018 cent' same $t/¢ echo c
+check 'B018 another cent' same $t/another¢ echo d
+check 'B018 C1 controls' same $t/$c1 echo c1
+check 'B018 empty file' eq 0 `{cat $t/d你好/f再见 | wc -c}
+b=$lz/mnt/u8/branch/heads/badutf/tree
+check 'B018 invalid utf-8 listing' eval 'ls -nQ $b >$lz/got'
+check 'B018 sibling listed' grep -s '/ok$' $lz/got
+check 'B018 sibling reads' same $b/ok echo ok
+check 'B018 invalid name listed' eq 2 `{wc -l <$lz/got}
+check 'B018 invalid name walks byte-exact' same $b/$bad echo bad
+check 'B018 survives' nonempty `{ctl u8 fetches}
+umnt u8
+
+echo @@ special and long names @@
+# B019
+mkrepo sp
+long=a
+for(i in `{seq 1 254})
+	long=$long^a
+check 'B019 long name is 255 bytes' eq 256 `{echo $long | wc -c}
+{
+	for(n in '[bracket]' ':colon' '*star' '?q' '-dash' '#hash' '$dollar' '~tilde' $long)
+		ent sp $n $n
+} | R sp mktree -z >$lz/tree
+c=`{R sp commit-tree `{cat $lz/tree} -m special}
+R sp update-ref refs/heads/main $c
+mnt sp
+t=$lz/mnt/sp/HEAD/tree
+w=`{R sp ls-tree --name-only HEAD}
+check 'B019 names as git' eq $"w `{names $t}
+for(n in '[bracket]' ':colon' '*star' '?q' '-dash' '#hash' '$dollar' '~tilde' $long)
+	check 'B019 '^$n same $t/$n echo $n
+umnt sp
+
+echo @@ dot-dot @@
+# B020
+mkrepo dd
+commit dd base a/b/f x a/g y
+mnt dd
+t=$lz/mnt/dd/HEAD/tree
+test -d $t/a/b
+f=`{fetches dd}
+# listing a/ fetches g
+check 'B020 .. in tree' eq 'b g' `{@{cd $t/a/b && names ..}}
+check 'B020 .. to root' eq 'a' `{@{cd $t/a/b && names ../..}}
+check 'B020 .. to commit' eq 'author committer hash msg parent tree' `{@{cd $t/a/b && ls -Q ../../.. | sed 's,.*/,,'}}
+check 'B020 committer via ..' same $lz/mnt/dd/HEAD/committer eval '@{cd $t/a/b && cat ../../../committer}'
+check 'B020 .. costs nothing' eq `{plus $f 1} `{fetches dd}
+check 'B020 .. reads' same $t/a/b/f echo x
+check 'B020 file via ..' eval '@{cd $t/a/b && cat ../g} | grep -s y'
+check 'B020 hash via ..' eq `{R dd rev-parse HEAD} `{@{cd $t/a && cat ../../hash}}
+umnt dd
+
+finish

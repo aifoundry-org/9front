@@ -1,0 +1,134 @@
+#!/bin/rc
+# git/fs -r: hostile ls-refs (scenario A072)
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+echo @@ A072 hostile ls-refs @@
+mkrepo s72
+commit s72 one f 'file f'
+H=`{R s72 rev-parse HEAD}
+@{GIT_PROTOCOL=version'='2; R s72 upload-pack . </dev/null >$lz/advert >[2]/dev/null}
+nadv=`{ls -l $lz/advert | awk '{print $6}'}
+bad=(refs/heads/../../config refs/heads/a/../../../x refs/heads/../../../../../../n/lazy/escaped refs/heads/broken...ref refs/heads/x.lock refs/heads/x.lock/y 'refs/heads/with space' refs/tags//double /etc/passwd refs/heads/ refs/heads/trailing/ refs/heads/.hidden refs/heads/a@'{'b refs/heads/ctl'^'x refs/heads/q'?' refs/heads/colon:x refs/heads/back'\'slash refs/heads/end. refs/heads/@ HEAD/../x)
+{
+	echo $H HEAD symref-target:refs/heads/main
+	echo $H refs/heads/main
+	for(b in $bad)
+		echo $H $b
+} | awk '{ s = $0 "\n"; printf "%04x%s", length(s) + 4, s } END { printf "0000" }' >$lz/lsrefs
+# an ssh replaying that ls-refs, and passing other requests to upload-pack
+cat >$lz/sshbad <<'!'
+#!/bin/rc
+while(~ $1 -*)
+	shift 2
+shift
+cmd=$"*
+cat /n/lazy/advert
+while(){
+	>/n/lazy/req
+	l=()
+	while(! ~ $l 0000){
+		l=`{read -c 4}
+		if(~ $#l 0)
+			exit
+		echo -n $l >>/n/lazy/req
+		if(! ~ $l 0000 0001 0002){
+			n=`{echo $l | awk '{ n = 0; for(i = 1; i <= 4; i++) n = n*16 + index("0123456789abcdef", substr($0, i, 1)) - 1; print n - 4 }'}
+			read -c $n >>/n/lazy/req
+		}
+	}
+	if(grep -s 'command=ls-refs' /n/lazy/req){
+		echo canned ls-refs >>/n/lazy/sshbad.log
+		cat /n/lazy/lsrefs
+	}
+	if not{
+		echo other request to upload-pack >>/n/lazy/sshbad.log
+		rc -c $cmd </n/lazy/req | tail +`{cat /n/lazy/nadv}^c
+	}
+}
+!
+chmod +x $lz/sshbad
+echo $nadv >$lz/nadv
+mkdir -p $lz/wirebad $lz/cache/s72 $lz/mnt/s72
+# the config git/fs writes for this url, from an honest server
+mntas s72ref s72
+umnt s72ref
+# the proxy works for git-scm
+check 'A072 proxy: git-scm lists the canned refs' eval 'timed 20 G -c core.sshcommand''=''$lz/sshbad -c ssh.variant''=ssh'' -c protocol.version''=2'' ls-remote ssh://fake$lz/srv/s72 >$lz/lsr >[2]$lz/lsr.err'
+cat $lz/lsr.err
+echo git-scm lists `{wc -l <$lz/lsr} refs
+check 'A072 proxy: git-scm can fetch through it' eval 'G init -q --bare $lz/o72 && timed 20 G -C $lz/o72 -c core.sshcommand''=''$lz/sshbad -c ssh.variant''=ssh'' -c protocol.version''=2'' fetch -q ssh://fake$lz/srv/s72 main >[2]$lz/lsr.err'
+cat $lz/lsr.err
+# everything that may hang is started here, and killed by a watchdog
+gitwire -S $lz/sshbad -m $lz/wirebad &
+servers=($servers $apid)
+gwl=$apid
+for(i in 1 2 3 4 5)
+	if(test -d /proc/$gwl)
+		sleep 1
+ls -d $lz/* | sort >$lz/lzbefore
+{cd $lz/cache/s72 && git/fs -r ssh://fake$lz/srv/s72 -m $lz/mnt/s72 -w $lz/wirebad >[2]$lz/err} &
+servers=($servers $apid)
+fsl=$apid
+for(i in `{seq 1 20})
+	if(test -d /proc/$fsl)
+		sleep 1
+hung=no
+if(test -d /proc/$fsl){
+	hung=yes
+	killtree $servers
+	servers=()
+}
+echo '## mount done, hung' $hung
+check 'A072 the mount does not hang' eq no $hung
+cat $lz/err
+@{rfork s; sleep 40; touch $lz/timedout; killtree $servers} &
+dog=$apid
+m=$lz/mnt/s72
+check 'A072 alive' alive s72
+check 'A072 main' same $m/branch/heads/main/tree/f echo 'file f'
+check 'A072 HEAD' eq $H `{cat $m/HEAD/hash}
+ls -R $m/branch >/dev/null >[2]/dev/null
+check 'A072 alive after ls -R' alive s72
+# which names git-scm takes from this server
+awk '$2 ~ /^refs\/(heads|tags)\// { print $2 }' $lz/lsr | sort >$lz/want
+echo git-scm takes: `{cat $lz/want}
+C s72 for-each-ref --format'=%(refname)' >$lz/got >[2]/dev/null
+sort $lz/got >$lz/got.s
+check 'A072 only proper refs mirrored' cmp $lz/want $lz/got.s
+echo mirrored: `{cat $lz/got.s}
+@{cd $lz/cache/s72/.git/refs && walk -f -e p | sort} >$lz/got
+awk '{ sub(/^refs\//, ""); print }' $lz/want >$lz/want.r
+check 'A072 no other files under refs' cmp $lz/want.r $lz/got
+echo files under refs: `{cat $lz/got}
+check 'A072 config as for an honest server' cmp $lz/cache/s72ref/.git/config $lz/cache/s72/.git/config
+check 'A072 nothing escaped' no test -f $lz/escaped
+ls -d $lz/* | sort >$lz/lzafter
+check 'A072 nothing new in /n/lazy' eval 'diff $lz/lzbefore $lz/lzafter | grep -v ''(got|want|lsrefs|req|err)'' | grep -s . && status=new || status='''''
+check 'A072 no x outside refs' no test -f $lz/cache/s72/x
+check 'A072 no .git/x' no test -f $lz/cache/s72/.git/x
+unmount $lz/mnt/s72
+unmount $lz/wirebad
+killtree $servers
+servers=()
+echo kill >/proc/$dog/notepg
+check 'A072 nothing hung' no test -f $lz/timedout
+cat $lz/sshbad.log
+# a real server with a bad name in packed-refs: upload-pack skips it
+mkrepo s72b
+commit s72b one f 'file f'
+c=`{R s72b rev-parse HEAD}
+R s72b pack-refs --all
+echo $c refs/heads/broken...ref >>$lz/srv/s72b/.git/packed-refs
+echo $c refs/heads/x.lock >>$lz/srv/s72b/.git/packed-refs
+mnt s72b >[2]$lz/err
+cat $lz/err
+check 'A072 real: alive' alive s72b
+check 'A072 real: main' same $lz/mnt/s72b/branch/heads/main/tree/f echo 'file f'
+G -C $lz/srv/s72b ls-remote . 'refs/heads/*' >[2]/dev/null | awk '{print $2}' | sed 's,refs/heads/,,' | sort >$lz/want
+ls $lz/mnt/s72b/branch/heads | sed 's,.*/,,' | sort >$lz/got
+check 'A072 real: what upload-pack shows' cmp $lz/want $lz/got
+umnt s72b
+
+finish

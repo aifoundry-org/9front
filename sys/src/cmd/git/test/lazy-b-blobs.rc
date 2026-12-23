@@ -1,0 +1,161 @@
+#!/bin/rc
+# git/fs -r: blob contents, sizes and modes (scenarios B001-B005,
+# from the repositories git-scm's t4* tests build)
+
+. ./lazyutil.rc
+
+# pf fmt args...: printf(1), for bytes rc cannot write
+fn pf {
+	/bin/ape/sh -c 'printf "$@"' pf $*
+}
+
+# ubits file: the owner's permissions, as rwx
+fn ubits {
+	ls -ld $1 | awk '{ print substr($1, 3, 3) }'
+}
+
+# len file: the length
+fn len {
+	ls -ld $1 | awk '{ print $6 }'
+}
+
+# blob name rev:path: what git-scm has there
+fn blob {
+	R $1 cat-file blob $2
+}
+
+echo @@ exec bits and mode-only changes @@
+# B001
+mkrepo mode
+s=$lz/srv/mode
+echo one >$s/one
+echo two >$s/two
+pf '\0\1\2bin' >$s/bin
+R mode add .
+R mode update-index --chmod'=+x' two bin
+R mode commit -q -m base
+R mode branch base
+R mode update-index --chmod'=-x' two
+R mode update-index --chmod'=+x' one
+R mode commit -q -m flip
+mnt mode
+m=$lz/mnt/mode
+b=$m/branch/heads/base/tree
+t=$m/branch/heads/main/tree
+check 'B001 base one rw' eq rw- `{ubits $b/one}
+check 'B001 base two rwx' eq rwx `{ubits $b/two}
+check 'B001 base bin rwx' eq rwx `{ubits $b/bin}
+f=`{fetches mode}
+check 'B001 main one rwx' eq rwx `{ubits $t/one}
+check 'B001 main two rw' eq rw- `{ubits $t/two}
+check 'B001 main bin rwx' eq rwx `{ubits $t/bin}
+check 'B001 mode change fetches nothing' eq $f `{fetches mode}
+check 'B001 two in base' same $b/two blob mode base:two
+check 'B001 bin in base' same $b/bin blob mode base:bin
+check 'B001 two in main' same $t/two blob mode main:two
+check 'B001 reads cost nothing' eq $f `{fetches mode}
+check 'B001 base exec' test -x $b/two
+check 'B001 main not exec' no test -x $t/two
+o=$m/object/`{R mode rev-parse main:two}
+check 'B001 object blob rw' eq rw- `{ubits $o}
+check 'B001 object blob not exec' no test -x $o
+check 'B001 object blob content' same $o echo two
+check 'B001 base as git' sametree mode base
+check 'B001 main as git' sametree mode main
+umnt mode
+
+echo @@ legacy modes @@
+# B002
+mkrepo legacy
+x=`{echo x | R legacy hash-object -w --stdin}
+lt=`{pf '100664 blob %s\tf100664\n100775 blob %s\tf100775\n100600 blob %s\tf100600\n100640 blob %s\tf100640\n' $x $x $x $x | R legacy mktree}
+lc=`{R legacy commit-tree $lt -m legacy}
+R legacy update-ref refs/heads/main $lc
+R legacy update-ref refs/heads/legacy $lc
+R legacy cat-file tree $lt >$lz/rawtree
+for(i in 100664 100775 100600 100640)
+	check 'B002 tree keeps '^$i grep -s $i^' f'^$i $lz/rawtree
+mnt legacy
+l=$lz/mnt/legacy/branch/heads/legacy/tree
+check 'B002 listed' eq 'f100600 f100640 f100664 f100775' `{ls $l | sed 's,.*/,,'}
+check 'B002 100664 rw' eq rw- `{ubits $l/f100664}
+check 'B002 100775 rwx' eq rwx `{ubits $l/f100775}
+check 'B002 100600 rw' eq rw- `{ubits $l/f100600}
+check 'B002 100640 rw' eq rw- `{ubits $l/f100640}
+for(i in 100664 100775 100600 100640)
+	check 'B002 f'^$i^' content' same $l/f^$i echo x
+check 'B002 survives' nonempty `{ctl legacy fetches}
+umnt legacy
+
+echo @@ empty files @@
+# B003
+mkrepo empty
+s=$lz/srv/empty
+mkdir $s/dc
+touch $s/dc/1 $s/fc $s/sample1.t $s/sample2.t
+R empty add .
+R empty commit -q -m empties
+mnt empty
+m=$lz/mnt/empty
+f=`{fetches empty}
+check 'B003 lengths 0' eq '0 0 0' `{ls -l $m/HEAD/tree | awk '$1 !~ /^d/ { print $6 }'}
+check 'B003 dir length 0' eq 0 `{ls -l $m/HEAD/tree/dc | awk '{ print $6 }'}
+check 'B003 one fetch for all' eq `{echo $f + 1 | hoc} `{fetches empty}
+check 'B003 dc/1 empty' eq 0 `{cat $m/HEAD/tree/dc/1 | wc -c}
+check 'B003 fc empty' eq 0 `{cat $m/HEAD/tree/fc | wc -c}
+check 'B003 empty object' eq 0 `{cat $m/object/e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 | wc -c}
+check 'B003 reads cost nothing' eq `{echo $f + 1 | hoc} `{fetches empty}
+check 'B003 as git' sametree empty HEAD
+umnt empty
+
+echo @@ binary content @@
+# B004
+mkrepo bin
+s=$lz/srv/bin
+cp /usr/glenda/src/git-2.56.1/t/test-binary-1.png $s/b
+cat $s/b $s/b >$s/d
+pf '\0' >$s/nul1
+pf 'one\0001\n' >$s/binary
+pf '\377\376\200\0\r\n\177' >$s/high
+dd -if /dev/random -bs 1024 -count 37 >$s/rnd >[2]/dev/null
+R bin add .
+R bin commit -q -m binary
+mnt bin
+t=$lz/mnt/bin/HEAD/tree
+for(i in b d nul1 binary high rnd){
+	check 'B004 '^$i^' bytes' same $t/$i blob bin HEAD:$i
+	check 'B004 '^$i^' length' eq `{R bin cat-file -s HEAD:$i} `{len $t/$i}
+}
+check 'B004 nul1 is 1 byte' eq 1 `{len $t/nul1}
+umnt bin
+
+echo @@ large files @@
+# B005
+mkrepo big
+s=$lz/srv/big
+dd -if /dev/zero -bs 1048576 -count 32 >$s/zeros >[2]/dev/null
+seq 1 200000 >$s/big.txt
+R big add .
+R big commit -q -m big
+echo tail >>$s/big.txt
+R big commit -q -a -m tail
+R big repack -adfq
+mnt big
+m=$lz/mnt/big
+f=`{fetches big}
+check 'B005 zeros length' eq 33554432 `{len $m/HEAD/tree/zeros}
+check 'B005 one fetch for zeros' eq `{echo $f + 1 | hoc} `{fetches big}
+check 'B005 zeros content' eq `{blob big HEAD:zeros | sha1sum} `{sha1sum <$m/HEAD/tree/zeros}
+check 'B005 big.txt' same $m/HEAD/tree/big.txt blob big HEAD:big.txt
+p=$m/object/`{cat $m/HEAD/parent}
+f=`{fetches big}
+check 'B005 old big.txt' same $p/tree/big.txt blob big HEAD~1:big.txt
+check 'B005 old big.txt in 2 fetches' eq `{echo $f + 2 | hoc} `{fetches big}
+blob big HEAD:big.txt >$lz/blob.big
+check 'B005 partial read' eq `{dd -if $lz/blob.big -bs 4096 -iseek 200 -count 1 >[2]/dev/null | sha1sum} `{dd -if $m/HEAD/tree/big.txt -bs 4096 -iseek 200 -count 1 >[2]/dev/null | sha1sum}
+rm $lz/blob.big
+check 'B005 partial read past 16M' eq `{dd -if /dev/zero -bs 1000 -count 3 >[2]/dev/null | sha1sum} `{dd -if $m/HEAD/tree/zeros -bs 1000 -iseek 20000 -count 3 >[2]/dev/null | sha1sum}
+check 'B005 tail end' eq tail `{tail -1 $m/HEAD/tree/big.txt}
+umnt big
+
+finish

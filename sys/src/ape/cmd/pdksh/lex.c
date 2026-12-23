@@ -39,6 +39,12 @@ struct lex_state {
 #define ls_sbquote ls_info.u_sbquote
 	    } u_sbquote;
 
+	    /* ${...} */
+	    struct sbrace_info {
+		    int indquotes;	/* true if in double quotes: "${...}" */
+#define ls_sbrace ls_info.u_sbrace
+	    } u_sbrace;
+
 	    Lex_state *base;		/* used to point to next state block */
 	} ls_info;
 };
@@ -93,6 +99,50 @@ static int ignore_backslash_newline;
  * for example, "${var:-${PWD}}", and "$(size $(whence ksh))".
  * hence the state stack.
  */
+
+#ifdef KSH
+/*
+ * After "((": look ahead in the input buffered so far for
+ * "( (...) ...)", two subshells rather than an arithmetic command.
+ * The (...) closes with a single paren, (( ... )) with two.
+ */
+static int
+nestedparen(void)
+{
+	char *p;
+	int depth, q;
+
+	depth = 2;
+	q = 0;
+	for (p = source->str; p && *p; p++) {
+		if (q) {
+			if (*p == q)
+				q = 0;
+			else if (q == '"' && *p == '\\' && p[1])
+				p++;
+			continue;
+		}
+		switch (*p) {
+		case '\'':
+		case '"':
+			q = *p;
+			break;
+		case '\\':
+			if (p[1])
+				p++;
+			break;
+		case '(':
+			depth++;
+			break;
+		case ')':
+			if (--depth == 1)
+				return p[1] != ')';
+			break;
+		}
+	}
+	return 0;
+}
+#endif /* KSH */
 
 int
 yylex(int cf)
@@ -239,11 +289,17 @@ yylex(int cf)
 			  case '\\':
 				c = getsc();
 				switch (c) {
-				  case '"': case '\\':
+				  case '"':
+					/* a here document keeps \" */
+					if (cf & HEREDOC)
+						goto Bslash;
+					/* fall through */
+				  case '\\':
 				  case '$': case '`':
 					*wp++ = QCHAR, *wp++ = c;
 					break;
 				  default:
+				  Bslash:
 					Xcheck(ws, wp);
 					if (c) { /* trailing \ is lost */
 						*wp++ = CHAR, *wp++ = '\\';
@@ -286,8 +342,14 @@ yylex(int cf)
 						ungetsc(c);
 						PUSH_STATE(STBRACE);
 					} else {
+						int indq;
+
+						indq = state == SDQUOTE ||
+						    (state == SBRACE &&
+						    statep->ls_sbrace.indquotes);
 						ungetsc(c);
 						PUSH_STATE(SBRACE);
+						statep->ls_sbrace.indquotes = indq;
 					}
 				} else if (ctype(c, C_ALPHA)) {
 					*wp++ = OSUBST;
@@ -477,7 +539,10 @@ yylex(int cf)
 				POP_STATE();
 				*wp++ = CSUBST;
 				*wp++ = /*{*/ '}';
-			} else
+			} else if (c == '\'' && statep->ls_sbrace.indquotes)
+				/* "${v:+'w'}" keeps the quotes */
+				*wp++ = CHAR, *wp++ = c;
+			else
 				goto Sbase1;
 			break;
 
@@ -698,8 +763,7 @@ Done:
 
 		  case '(':  /*)*/
 #ifdef KSH
-			if ((c2 = getsc()) == '(') /*)*/
-				/* XXX need to handle ((...); (...)) */
+			if ((c2 = getsc()) == '(' && !nestedparen()) /*)*/
 				c = MDPAREN;
 			else
 				ungetsc(c2);

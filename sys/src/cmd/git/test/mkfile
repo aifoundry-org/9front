@@ -19,6 +19,13 @@ $cputype.git:
 
 test:V:	$cputype.git
 
+# git/fs -r against git-scm: needs /bin/git-scm
+LAZY=`{ls lazy*.rc | grep -v util | sed 's/\.rc$//'}
+
+lazy:V:	$cputype.git
+	for(t in $LAZY)
+		mk $t.test
+
 clean:V:
 	rm -f *.[$OS] *.out *.a[$OS] y.tab.? lex.yy.c y.debug y.output [$OS].??* $TARG
 	rm -fr scratch $cputype.git

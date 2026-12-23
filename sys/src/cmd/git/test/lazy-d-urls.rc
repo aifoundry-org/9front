@@ -1,0 +1,179 @@
+#!/bin/rc
+# git/fs -r: urls and transports (scenarios D060-D062, from git-scm
+# t9904-url-parse, t9850-shell, t9211)
+
+. ./lazyutil.rc
+
+# an ssh that logs what it is asked, runs the command here, in $lz,
+# and takes ~user/ as $lz/srv/
+cat >$lz/ussh <<'!'
+#!/bin/rc
+while(~ $1 -*)
+	shift 2
+target=$1
+shift
+echo target $target proto $GIT_PROTOCOL cmd $"* >>/n/lazy/ussh.log
+cd /n/lazy
+c=`{echo $"* | sed 's,''~user/,''/n/lazy/srv/,'}
+exec rc -c $"c
+!
+chmod +x $lz/ussh
+mkdir -p $lz/uwire
+gitwire -S $lz/ussh -m $lz/uwire
+
+# the same, through git shell
+cat >$lz/shssh <<'!'
+#!/bin/rc
+while(~ $1 -*)
+	shift 2
+shift
+echo proto $GIT_PROTOCOL cmd $"* >>/n/lazy/shssh.log
+exec /bin/git-scm/git shell -c $"*
+!
+chmod +x $lz/shssh
+mkdir -p $lz/shwire
+gitwire -S $lz/shssh -m $lz/shwire
+
+# umnt1 url [wire [cache]]: mounts url on $lz/mnt/uN, cached in
+# cache/uN or cache
+n=0
+fn umnt1 {
+	_wi=$lz/uwire
+	if(! ~ $#* 1)
+		_wi=$2
+	n=`{echo $n + 1 | hoc}
+	m=$lz/mnt/u$n
+	_c=$lz/cache/u$n
+	if(~ $#* 3)
+		_c=$3
+	mkdir -p $_c $m
+	@{cd $_c && git/fs -r $1 -m $m -w $_wi}
+}
+
+# quick cmd...: runs cmd, which must end within 20 seconds; its
+# status is left in qs
+fn quick {
+	_t=`{date -n}
+	$*
+	qs=$status
+	_t=`{echo `{date -n} - $_t | hoc}
+	test $_t -le 20
+}
+
+# lastlog: the last line of ussh.log
+fn lastlog {
+	tail -1 $lz/ussh.log
+}
+
+# D060
+echo @@ url forms @@
+mkrepo d60
+commit d60 one f one
+mkdir -p $lz/httpd/www
+bind $lz/srv $lz/httpd/www
+# ports of our own, as servers of other runs may linger
+hp=`{echo 20000 + $pid % 10000 | hoc}
+gp=`{echo $hp + 10000 | hoc}
+servers=()
+# kill the servers started here, however the script ends
+fn sigexit {
+	for(_p in $servers)
+		if(test -d /proc/$_p)
+			echo kill >/proc/$_p/note
+	servers=()
+}
+/usr/glenda/src/git-2.56.1/t/helper/test-httpd -d $lz/httpd -p $hp >[2]$lz/httpd.err &
+servers=($servers $apid)
+/bin/git-scm/git daemon --export-all --base-path'='$lz/srv --reuseaddr --listen'='127.0.0.1 --port'='$gp >[2]$lz/daemon.err &
+servers=($servers $apid)
+sleep 2
+check 'D060 setup: git over git://' eval G ls-remote -q git://localhost:$gp/d60 '>/dev/null'
+check 'D060 setup: git over http' eval G ls-remote -q http://127.0.0.1:$hp/smart/d60 '>/dev/null'
+
+# url, then what the ssh is asked
+fn try {
+	_u=$1
+	umnt1 $_u
+	check 'D060 '^$_u^' msg' same $m/HEAD/msg echo one
+	check 'D060 '^$_u^' file' same $m/HEAD/tree/f echo one
+	check 'D060 '^$_u^' remote' eq $_u `{ctl u$n remote}
+	shift
+	if(! ~ $#* 0){
+		_w=$"*
+		check 'D060 '^$_u^' ssh' eq $_w `{lastlog}
+	}
+	unmount $m
+}
+v=version'='2
+try ssh://user@localhost:1234$lz/srv/d60 target 'user@tcp!localhost!1234' proto $v cmd git-upload-pack ''''$lz/srv/d60''''
+try ssh://localhost$lz/srv/d60 target localhost proto $v cmd git-upload-pack ''''$lz/srv/d60''''
+try user@localhost:srv/d60 target user@localhost proto $v cmd git-upload-pack '''srv/d60'''
+try localhost:$lz/srv/d60 target localhost proto $v cmd git-upload-pack ''''$lz/srv/d60''''
+try ssh://localhost/~user/d60 target localhost proto $v cmd git-upload-pack '''~user/d60'''
+try user@localhost:~user/d60 target user@localhost proto $v cmd git-upload-pack '''~user/d60'''
+try 'ssh://user@[::1]:1234/~user/d60' target 'user@tcp!::1!1234' proto $v cmd git-upload-pack '''~user/d60'''
+try '[::1]:~user/d60' target ::1 proto $v cmd git-upload-pack '''~user/d60'''
+try 'git+ssh://localhost/~user/d60' target localhost proto $v cmd git-upload-pack '''~user/d60'''
+try git://127.0.0.1:$gp/d60
+try git://localhost:$gp/d60
+try http://127.0.0.1:$hp/smart/d60
+# no ipv6 loopback here: a clear error, quickly (git/fs still mounts,
+# as it does for any unreachable remote, to serve the cache)
+G ls-remote git://'[::1]'/d60 >[2]$lz/err
+check 'D060 setup: git fails on [::1]' test -s $lz/err
+fn v6 {
+	umnt1 git://'[::1]'/d60 >[2]$lz/err
+}
+check 'D060 git://[::1] quick' quick v6
+check 'D060 git://[::1] error' grep -s 'route|not found|refused|translate' $lz/err
+unmount $m >[2]/dev/null
+
+# D061
+echo @@ invalid urls @@
+fn bad {
+	_u=$1
+	n=`{echo $n + 1 | hoc}
+	m=$lz/mnt/u$n
+	mkdir -p $lz/cache/bad$n $m
+	check 'D061 '^$_u^' quick' quick eval '@{cd '^$lz^'/cache/bad'^$n^' && git/fs -r '''^$_u^''' -m '^$m^' -w '^$lz^'/uwire} >[2]/dev/null'
+	check 'D061 '^$_u^' fails' no test -z $"qs
+	check 'D061 '^$_u^' not mounted' no test -e $m/ctl
+	unmount $m >[2]/dev/null
+	check 'D061 '^$_u^' cache reusable' umnt1 ssh://localhost$lz/srv/d60 $lz/uwire $lz/cache/bad$n
+	check 'D061 '^$_u^' cache reused' same $m/HEAD/msg echo one
+	unmount $m
+}
+bad 'not a url'
+bad https://
+bad ssh://localhost
+bad ssh://
+bad 'ftp://localhost/x'
+bad localhost:
+
+# D062
+echo @@ git shell, a path with spaces @@
+G init -q -b main $lz/srv/'with spaces'/d62
+R 'with spaces'/d62 config uploadpack.allowFilter true
+mkdir -p $lz/srv/'with spaces'/d62/'a b'
+echo 'c d' >$lz/srv/'with spaces'/d62/'a b'/'c d'
+echo f >$lz/srv/'with spaces'/d62/f
+R 'with spaces'/d62 add -A
+R 'with spaces'/d62 commit -q -m one
+echo two >$lz/srv/'with spaces'/d62/f
+R 'with spaces'/d62 commit -q -a -m two
+fn shtry {
+	umnt1 $1 $lz/shwire
+	check 'D062 '^$1^' msg' same $m/HEAD/msg echo two
+	check 'D062 '^$1^' file' same $m/HEAD/tree/'a b'/'c d' echo 'c d'
+	check 'D062 '^$1^' parent' same $m/object/^`{cat $m/HEAD/parent}^/tree/f echo f
+	unmount $m
+}
+shtry ssh://localhost$lz/srv/with%20spaces/d62
+shtry 'localhost:'$lz'/srv/with spaces/d62'
+check 'D062 only git-upload-pack' no grep -v '^proto version=2 cmd git-upload-pack ''/n/lazy/srv/with spaces/d62''$' $lz/shssh.log
+check 'D062 git shell refuses others' no G shell -c 'ls /' >[2]/dev/null
+
+sigexit
+unmount $lz/uwire
+unmount $lz/shwire
+finish

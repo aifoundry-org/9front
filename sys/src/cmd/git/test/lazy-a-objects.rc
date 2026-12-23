@@ -1,0 +1,309 @@
+#!/bin/rc
+# git/fs -r: object types, modes and commit metadata
+# (scenarios A023-A027, A039, A040, A042-A044)
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+# mt file: its mtime
+fn mt {
+	mtime $1 | awk '{print $1}'
+}
+
+# body name commit: the message of a commit, as stored
+fn body {
+	_n=`{R $1 cat-file commit $2 | sed -n '1,/^$/p' | wc -c}
+	R $1 cat-file commit $2 | tail +$_n^c
+}
+
+# parents name commit: the parent lines of a commit, as stored
+fn parents {
+	R $1 cat-file commit $2 | awk '/^$/ { exit } /^parent / { print $2 }'
+}
+
+echo @@ A023 files, symlinks, nested dirs @@
+mkrepo s23
+for(p in path0 path2/file2 path3/file3 path3/subp3/file3){
+	mkdir -p `{basename -d $lz/srv/s23/$p}
+	echo 'hello '^$p >$lz/srv/s23/$p
+}
+R s23 add -A
+for(p in path0 path2/file2 path3/file3 path3/subp3/file3){
+	h=`{echo -n 'hello '^$p | R s23 hash-object -w --stdin}
+	R s23 update-index --add --cacheinfo 120000','$h','$p^sym
+}
+R s23 commit -q -m known
+mnt s23
+m=$lz/mnt/s23
+check 'A023 tree' sametree s23 HEAD
+for(p in path0 path2/file2 path3/file3 path3/subp3/file3){
+	check 'A023 '^$p^sym^' is a file' test -f $m/HEAD/tree/$p^sym
+	check 'A023 '^$p^sym^' reads its target' same $m/HEAD/tree/$p^sym echo -n 'hello '^$p
+}
+check 'A023 hash' eq `{R s23 rev-parse HEAD} `{cat $m/HEAD/hash}
+umnt s23
+
+echo @@ A024 empty trees @@
+mkrepo s24
+T=`{R s24 mktree </dev/null}
+R s24 update-ref refs/heads/empty `{echo x | R s24 commit-tree $T}
+ab=`{echo a | R s24 hash-object -w --stdin}
+T2=`{{echo '040000 tree '^$T^'	empty'; echo '100644 blob '^$ab^'	a'} | R s24 mktree}
+R s24 update-ref refs/heads/main `{echo withempty | R s24 commit-tree $T2}
+mnt s24
+m=$lz/mnt/s24
+check 'A024 empty tree' eq '' `{ls $m/branch/heads/empty/tree}
+check 'A024 empty tree is a dir' test -d $m/branch/heads/empty/tree
+check 'A024 no fetch' delta s24 0 ls $m/branch/heads/empty/tree
+check 'A024 empty subtree' test -d $m/HEAD/tree/empty
+check 'A024 empty subtree empty' eq '' `{ls $m/HEAD/tree/empty}
+check 'A024 object' eq '' `{ls $m/object/4b825dc642cb6eb9a060e54bf8d69288fbee4904}
+check 'A024 object is a dir' test -d $m/object/4b825dc642cb6eb9a060e54bf8d69288fbee4904
+check 'A024 tree' sametree s24 HEAD
+umnt s24
+
+echo @@ A025 empty, binary, unterminated blobs @@
+mkrepo s25
+touch $lz/srv/s25/empty
+bytes 'Hello World' >$lz/srv/s25/hello
+bytes 'a\0b\377\r\n' >$lz/srv/s25/bin
+R s25 add -A
+R s25 commit -q -m bytes
+mnt s25
+m=$lz/mnt/s25
+lens $m/HEAD/tree >$lz/got
+check 'A025 lengths' same $lz/got gitlens s25 HEAD
+for(f in empty hello bin)
+	check 'A025 '^$f same $m/HEAD/tree/$f R s25 cat-file blob HEAD:$f
+check 'A025 bin is 6 bytes' eq 6 `{wc -c <$m/HEAD/tree/bin}
+umnt s25
+mntas a25 s25
+check 'A025 empty blob object' eq 0 `{cat $lz/mnt/a25/object/e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 | wc -c}
+check 'A025 bin object' same $lz/mnt/a25/object/`{R s25 rev-parse HEAD:bin} R s25 cat-file blob HEAD:bin
+umnt a25
+
+echo @@ A026 exec bit and odd modes @@
+mkrepo s26
+echo 'echo hi' >$lz/srv/s26/x.sh
+echo r >$lz/srv/s26/r
+R s26 add -A
+R s26 update-index --chmod'=+x' x.sh
+R s26 commit -q -m modes
+h=`{R s26 rev-parse HEAD:r}
+bt=`{bytes '100000 foo\0'^`{oct $h}^'100664 old\0'^`{oct $h} | lit s26 tree}
+R s26 update-ref refs/heads/bogusmode `{echo bogus | R s26 commit-tree $bt}
+mnt s26
+m=$lz/mnt/s26
+check 'A026 tree' sametree s26 HEAD
+check 'A026 x.sh executable' test -x $m/HEAD/tree/x.sh
+check 'A026 r not executable' no test -x $m/HEAD/tree/r
+check 'A026 bogus tree listed' eq 'foo old' `{ls $m/branch/heads/bogusmode/tree | sed 's,.*/,,'}
+for(f in foo old){
+	check 'A026 '^$f^' read' same $m/branch/heads/bogusmode/tree/$f echo r
+	check 'A026 '^$f^' is a file' test -f $m/branch/heads/bogusmode/tree/$f
+	check 'A026 '^$f^' not executable' no test -x $m/branch/heads/bogusmode/tree/$f
+}
+check 'A026 alive' alive s26
+umnt s26
+
+echo @@ A027 mode and type changes across history @@
+mkrepo s27
+R s27 fast-import --quiet <<'!'
+commit refs/heads/main
+committer C <c@x> 1000000000 +0000
+data 3
+c1
+M 100644 inline frotz/file
+data 4
+dir
+
+commit refs/heads/main
+committer C <c@x> 1000000001 +0000
+data 3
+c2
+D frotz
+M 120000 inline frotz
+data 5
+xyzzy
+M 100644 inline xyzzy/file
+data 7
+target
+
+commit refs/heads/main
+committer C <c@x> 1000000002 +0000
+data 3
+c3
+D frotz
+M 100755 inline frotz
+data 5
+exec
+
+commit refs/heads/main
+committer C <c@x> 1000000003 +0000
+data 3
+c4
+D frotz
+M 160000 deadbeefdeadbeefdeadbeefdeadbeefdeadbeef frotz
+
+!
+mnt s27
+m=$lz/mnt/s27
+o=$m/object
+c4=`{cat $m/HEAD/hash}
+c3=`{cat $o/$c4/parent}
+c2=`{cat $o/$c3/parent}
+c1=`{cat $o/$c2/parent}
+check 'A027 c4 gitlink dir' test -d $o/$c4/tree/frotz
+check 'A027 c4 empty' eq '' `{ls $o/$c4/tree/frotz}
+check 'A027 c3 file' test -f $o/$c3/tree/frotz
+check 'A027 c3 executable' test -x $o/$c3/tree/frotz
+check 'A027 c3 content' same $o/$c3/tree/frotz echo exec
+check 'A027 c2 link to dir' test -d $o/$c2/tree/frotz
+check 'A027 c2 through link' same $o/$c2/tree/frotz/file echo target
+check 'A027 c1 dir' test -d $o/$c1/tree/frotz
+check 'A027 c1 content' same $o/$c1/tree/frotz/file echo dir
+check 'A027 c3 again' test -x $o/$c3/tree/frotz
+# sametree cannot follow the link of c2
+for(c in $c1 $c3 $c4)
+	check 'A027 tree '^$c sametree s27 $c
+umnt s27
+
+echo @@ A039 commit fields @@
+mkrepo s39
+fb=`{echo f | R s39 hash-object -w --stdin}
+ft=`{echo '100644 blob '^$fb^'	f' | R s39 mktree}
+c=`{echo comment text | GIT_AUTHOR_NAME='Author Name' GIT_AUTHOR_EMAIL=author@email GIT_AUTHOR_DATE=2005-05-26T23:00:00Z GIT_COMMITTER_NAME='Committer Name' GIT_COMMITTER_EMAIL=committer@email GIT_COMMITTER_DATE=2005-05-26T23:30:00Z R s39 commit-tree $ft}
+R s39 update-ref refs/heads/main $c
+mnt s39
+m=$lz/mnt/s39/branch/heads/main
+check 'A039 author' same $m/author R s39 log -1 --format'=%an <%ae>' $c
+check 'A039 committer' same $m/committer R s39 log -1 --format'=%cn <%ce>' $c
+check 'A039 msg' same $m/msg echo comment text
+check 'A039 no parent' eq 0 `{wc -c <$m/parent}
+check 'A039 hash' eq $c `{cat $m/hash}
+check 'A039 commit date 1117150200' eq 1117150200 `{R s39 log -1 --format'=%ct' $c}
+check 'A039 stat and listing agree' eq `{mt $m/msg} `{walk -n 1,1 -e mp $m | awk '$2 ~ /msg$/ { print $1 }'}
+check 'A039 msg mtime is the commit date' eq 1117150200 `{mt $m/msg}
+check 'A039 file mtime is the commit date' eq 1117150200 `{mt $m/tree/f}
+umnt s39
+
+echo @@ A040 timezones and extreme dates @@
+mkrepo s40
+fb=`{echo f | R s40 hash-object -w --stdin}
+ft=`{echo '100644 blob '^$fb^'	f' | R s40 mktree}
+# mkdate branch date: a commit dated so, by the author and committer
+fn mkdate {
+	_z='A U Thor <author@example.com> '^$2
+	{echo tree $ft; echo author $_z; echo committer $_z; echo; echo d} | lit s40 commit >$lz/c
+	R s40 update-ref refs/heads/$1 `{cat $lz/c}
+}
+mkdate d0 '0 +0000'
+mkdate dplus14 '1466000000 +1400'
+mkdate dminus12 '1466000000 -1200'
+mkdate dminus0015 '123456789 -0015'
+mkdate dplus2 '1466000000 +0200'
+mkdate main '1466000000 +0000'
+mkdate xfuture '5758122296 -0400'
+mkdate xoverflow '18446744073709551617 +0000'
+mkdate xnotz '1466000000'
+mnt s40
+m=$lz/mnt/s40/branch/heads
+for(b in `{R s40 for-each-ref --format'=%(refname:short)' refs/heads/})
+	if(~ $b d*)
+		check 'A040 mtime '^$b eq `{R s40 log -1 --format'=%ct' $b} `{mt $m/$b/msg}
+for(b in `{R s40 for-each-ref --format'=%(refname:short)' refs/heads/})
+	if(~ $b x*)
+		check 'A040 author '^$b same $m/$b/author echo 'A U Thor <author@example.com>'
+check 'A040 alive' alive s40
+umnt s40
+
+echo @@ A042 signed commits and continuation lines @@
+mkrepo s42
+commit s42 one f one
+commit s42 two f two
+R s42 cat-file commit HEAD >$lz/basis
+fn hdr { sed -n '1,/^committer/p' $lz/basis }
+fn rest { sed '1,/^committer/d' $lz/basis }
+fh=0123456789012345678901234567890123456789
+c=`{{hdr; echo 'gpgsig -----BEGIN PGP SIGNATURE-----'; echo ' '; echo ' iQEzBAABCAAdFiEE'; echo ' -----END PGP SIGNATURE-----'
+	echo 'gpgsig-sha256 -----BEGIN PGP SIGNATURE-----'; echo ' '; echo ' iQEzBAABCAAdFiEF'; echo ' -----END PGP SIGNATURE-----'; rest} | lit s42 commit}
+R s42 update-ref refs/heads/signed $c
+c=`{{hdr; echo 'mergetag object '^$fh; echo ' type commit'; echo ' tag v1'; echo ' tagger T <t@x> 0 +0000'; echo ' '; echo ' msg'; rest} | lit s42 commit}
+R s42 update-ref refs/heads/mergetag $c
+c=`{{hdr; echo 'x-evil foo'; echo ' parent '^$fh; echo ' tree '^$fh; rest} | lit s42 commit}
+R s42 update-ref refs/heads/evil $c
+mnt s42
+m=$lz/mnt/s42/branch/heads
+for(b in signed mergetag evil){
+	check 'A042 '^$b^' parent' same $m/$b/parent parents s42 $b
+	check 'A042 '^$b^' parent as rev-parse' eq `{R s42 rev-parse $b^'^@'} `{cat $m/$b/parent}
+	check 'A042 '^$b^' tree' sametree s42 $b
+	check 'A042 '^$b^' msg' same $m/$b/msg echo two
+}
+check 'A042 alive' alive s42
+umnt s42
+
+echo @@ A043 message bytes @@
+mkrepo s43
+commit s43 base f base
+fn mkmsg {
+	# mkmsg branch extraheader body
+	{
+		R s43 cat-file commit HEAD | sed -n '1,/^committer/p'
+		if(! ~ $2 '')
+			echo $2
+		echo
+		bytes $3
+	} | lit s43 commit >$lz/c
+	R s43 update-ref refs/heads/$1 `{cat $lz/c}
+}
+mkmsg latin1 'encoding ISO8859-1' 'G\344rtner \374ber Stra\337e\n'
+mkmsg eucjp 'encoding eucJP' '\306\374\313\334\270\354\n'
+mkmsg iso2022 'encoding ISO-2022-JP' '\033$B$3$s$K$A$O\033(B\n'
+mkmsg badutf8 '' 'bad \355\240\200 utf8\n'
+mkmsg crlf '' 'subject\r\n\r\nbody\r\n'
+mkmsg empty '' ''
+mkmsg blank '' '\n\nhello\n'
+mkmsg nonl '' 'no newline'
+awk 'BEGIN { for(i = 0; i < 50000; i++) printf "this is a long commit message"; printf "\n" }' >$lz/long
+c=`{{R s43 cat-file commit HEAD | sed -n '1,/^committer/p'; echo; cat $lz/long} | lit s43 commit}
+R s43 update-ref refs/heads/long $c
+mnt s43
+m=$lz/mnt/s43/branch/heads
+for(b in latin1 eucjp iso2022 badutf8 crlf empty nonl long){
+	check 'A043 '^$b same $m/$b/msg body s43 $b
+}
+# the message as stored, or with the leading blank lines dropped
+# (as git log shows it): both are fine
+check 'A043 leading blank lines' eval 'same $m/blank/msg body s43 blank || same $m/blank/msg echo hello'
+check 'A043 long read in full' eq 1450001 `{wc -c <$m/long/msg}
+check 'A043 alive' alive s43
+umnt s43
+
+echo @@ A044 merges, octopus, roots, duplicate parents @@
+mkrepo s44
+commit s44 c1 f 1
+commit s44 c2 f 2
+c1=`{R s44 rev-parse 'HEAD^'}
+c2=`{R s44 rev-parse HEAD}
+T=`{R s44 rev-parse 'HEAD^{tree}'}
+r1=`{echo r1 | R s44 commit-tree $T}
+mg=`{echo m | R s44 commit-tree $T -p $c2 -p $r1}
+oc=`{echo o | R s44 commit-tree $T -p $c2 -p $r1 -p $mg}
+dp=`{{echo tree $T; echo parent $c1; echo parent $c1; R s44 cat-file commit HEAD | grep '^(author|committer) '; echo; echo dup} | lit s44 commit}
+R s44 update-ref refs/heads/merge $mg
+R s44 update-ref refs/heads/octopus $oc
+R s44 update-ref refs/heads/dup $dp
+mnt s44
+m=$lz/mnt/s44
+for(b in merge octopus dup)
+	check 'A044 '^$b^' parents' same $m/branch/heads/$b/parent parents s44 $b
+check 'A044 dup twice' eq $c1^' '^$c1 `{cat $m/branch/heads/dup/parent}
+check 'A044 octopus three' eq 3 `{wc -l <$m/branch/heads/octopus/parent}
+for(p in `{cat $m/branch/heads/octopus/parent})
+	check 'A044 parent '^$p sametree s44 $p
+check 'A044 root' eq 0 `{wc -c <$m/object/$r1/parent}
+check 'A044 root of main' eq 0 `{wc -c <$m/object/$c1/parent}
+umnt s44
+
+finish

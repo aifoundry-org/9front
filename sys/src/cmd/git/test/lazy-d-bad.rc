@@ -1,0 +1,269 @@
+#!/bin/rc
+# git/fs -r: malformed and missing objects on the server
+# (scenarios D017-D022, from git-scm t6xxx-t9xxx).
+# Each odd object is in a repository of its own, with a good main.
+
+. ./lazyutil.rc
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# bin word...: the bytes; words '#n' are the byte n
+fn bin {
+	awk 'BEGIN { for(i = 1; i < ARGC; i++) if(ARGV[i] ~ /^#[0-9]+$/) printf "%c", substr(ARGV[i], 2)+0; else printf "%s", ARGV[i] }' $* | tcs -f utf -t latin1
+}
+
+# hexbytes hash: the 20 bytes of a hash
+fn hexbytes {
+	awk -v 'h='$1 'BEGIN { x = "0123456789abcdef"; for(i = 1; i < length(h); i += 2) printf "%c", 16*(index(x, substr(h, i, 1))-1) + index(x, substr(h, i+1, 1))-1 }' | tcs -f utf -t latin1
+}
+
+# ent mode name hash: a raw tree entry
+fn ent {
+	echo -n $1^' '^$2
+	bin '#0'
+	hexbytes $3
+}
+
+# alive name: the mount still answers, and its main reads
+fn alive {
+	cat $lz/mnt/$1/ctl >/dev/null && same $lz/mnt/$1/branch/heads/main/tree/good echo good
+}
+
+# has dir name: dir lists name
+fn has {
+	ls -pQ $1 >$lz/has
+	grep -s '^'^$2^'$' $lz/has
+}
+
+# good name: a repository with a good main
+fn good {
+	mkrepo $1
+	commit $1 good good good
+}
+
+# D017
+echo @@ tree entry whose mode disagrees with its object @@
+good d17a
+blob=`{echo -n foo | R d17a hash-object -w --stdin}
+tree=`{echo '100644 blob '^$blob^'	foo' | R d17a mktree}
+bt1=`{ent 100644 foo $tree | R d17a hash-object -w --literally -t tree --stdin}
+R d17a update-ref refs/heads/bad1 `{R d17a commit-tree -m bad1 $bt1}
+mnt d17a
+m=$lz/mnt/d17a/branch/heads
+check 'D017 bad1 mirrored' has $m bad1
+ls -l $m/bad1/tree >/dev/null >[2=1]
+cat $m/bad1/tree/foo >/dev/null >[2=1]
+ls $m/bad1/tree/foo >/dev/null >[2=1]
+check 'D017 bad1 alive' alive d17a
+umnt d17a
+
+good d17b
+blob=`{echo -n foo | R d17b hash-object -w --stdin}
+bt2=`{ent 40000 foo $blob | R d17b hash-object -w --literally -t tree --stdin}
+R d17b update-ref refs/heads/bad2 `{R d17b commit-tree -m bad2 $bt2}
+mnt d17b
+m=$lz/mnt/d17b/branch/heads
+check 'D017 bad2: good main' same $m/main/tree/good echo good
+check 'D017 bad2 mirrored' has $m bad2
+ls -l $m/bad2/tree >/dev/null >[2=1]
+ls $m/bad2/tree/foo >/dev/null >[2=1]
+cat $m/bad2/tree/foo >/dev/null >[2=1]
+check 'D017 bad2 alive' alive d17b
+umnt d17b
+
+# D018
+echo @@ commits and tags naming the wrong type @@
+good d18a
+gc=`{R d18a rev-parse HEAD}
+blob=`{echo foo | R d18a hash-object -w --stdin}
+bc1=`{R d18a cat-file commit $gc | awk '{ print } /^tree/ { print "parent '^$blob^'" }' | R d18a hash-object -w --literally -t commit --stdin}
+R d18a update-ref refs/heads/bc1 $bc1
+mnt d18a
+m=$lz/mnt/d18a
+check 'D018 bc1 mirrored' has $m/branch/heads bc1
+check 'D018 bc1 parent' eq $blob `{cat $m/branch/heads/bc1/parent}
+# upload-pack refuses the blob: not our ref
+check 'D018 bc1 object/blob is an error' no cat $m/object/$blob
+check 'D018 bc1 alive' alive d18a
+umnt d18a
+
+good d18b
+gc=`{R d18b rev-parse HEAD}
+blob=`{echo foo | R d18b hash-object -w --stdin}
+bc2=`{R d18b cat-file commit $gc | sed 's/^tree .*/tree '^$blob^'/' | R d18b hash-object -w --literally -t commit --stdin}
+R d18b update-ref refs/heads/bc2 $bc2
+mnt d18b
+m=$lz/mnt/d18b
+check 'D018 bc2: good main' same $m/branch/heads/main/tree/good echo good
+check 'D018 bc2 tree is an error' no ls $m/branch/heads/bc2/tree
+check 'D018 bc2 alive' alive d18b
+umnt d18b
+
+# tags: bt1 a blob said to be a commit, bt2 a blob said to be a
+# tree, bt3 a commit said to be a blob
+fn badtag {
+	good $1
+	_o=$2
+	if(~ $_o blob)
+		_o=`{echo foo | R $1 hash-object -w --stdin}
+	if(~ $_o commit)
+		_o=`{R $1 rev-parse HEAD}
+	_t=`{{
+		echo object $_o
+		echo type $3
+		echo tag $4
+		echo 'tagger C O Mitter <committer@example.com> 1112911993 -0700'
+		echo
+		echo $4
+	} | R $1 hash-object -w --literally -t tag --stdin}
+	R $1 update-ref refs/tags/$4 $_t
+	mnt $1
+	check 'D018 '^$4^': good main' same $lz/mnt/$1/branch/heads/main/tree/good echo good
+	check 'D018 '^$4^' listed' eq $4 `{ls -p $lz/mnt/$1/branch/tags}
+	ls $lz/mnt/$1/branch/tags/$4 >/dev/null >[2=1]
+	cat $lz/mnt/$1/branch/tags/$4/msg >/dev/null >[2=1]
+	# what git-scm can fetch into the cache, git/fs can too
+	if(G -C $lz/cache/$1 -c protocol.version'=2' cat-file tag $_t >/dev/null >[2=1])
+		check 'D018 '^$4^' raw tag' same $lz/mnt/$1/object/$_t R $1 cat-file tag $_t
+	if not
+		check 'D018 '^$4^' raw tag is an error, as for git' no cat $lz/mnt/$1/object/$_t
+	check 'D018 '^$4^' alive' alive $1
+	umnt $1
+}
+badtag d18c blob commit bt1
+badtag d18d blob tree bt2
+badtag d18e commit blob bt3
+
+# D019
+echo @@ hostile names @@
+good d19
+b=`{echo -n evil | R d19 hash-object -w --stdin}
+sub=`{echo '100644 blob '^$b^'	x' | R d19 mktree}
+fn evil {
+	ent 100644 . $b
+	ent 100644 .. $b
+	ent 100644 .git $b
+	ent 100644 ..git $b
+	ent 100644 C: $b
+	ent 100644 'd\a' $b
+	ent 100644 d. $b
+	ent 40000 sub $sub
+}
+t=`{evil | R d19 hash-object -w --literally -t tree --stdin}
+R d19 update-ref refs/heads/evil `{R d19 commit-tree -m evil $t}
+t=`{{ ent 40000 .. $sub; ent 100644 plain $b } | R d19 hash-object -w --literally -t tree --stdin}
+R d19 update-ref refs/heads/evil2 `{R d19 commit-tree -m evil2 $t}
+mnt d19
+m=$lz/mnt/d19/branch/heads/evil/tree
+check 'D019 mirrored' test -d $m
+check 'D019 ls -la' eval 'ls -l '^$m^' >/dev/null'
+# .git cannot be checked out, so it is not shown
+check 'D019 dot names hidden' eq '..git C: d. d\a sub' `{ls -pQ $m | sort}
+check 'D019 no .git' no test -e $m/.git
+for(n in ..git C: 'd\a' d.)
+	check 'D019 read '^$n same $m/$n echo -n evil
+check 'D019 .. is the commit' eq 'author committer hash msg parent tree' `{ls -p $m/.. | sort}
+w=`{ls -pQ $m | sort}
+check 'D019 sub/.. is the tree' eq $"w `{ls -pQ $m/sub/.. | sort}
+check 'D019 du ends' eval 'du -a '^$lz/mnt/d19/branch/heads/evil^' >/dev/null'
+m=$lz/mnt/d19/branch/heads/evil2/tree
+check 'D019 .. tree hidden' eq plain `{ls -p $m}
+check 'D019 .. goes up' eq 'author committer hash msg parent tree' `{ls -p $m/.. | sort}
+check 'D019 alive' alive d19
+umnt d19
+
+# D020
+echo @@ corrupt object on the server @@
+mkrepo d20
+R d20 config core.compression 0
+R d20 config core.logallrefupdates false
+commit d20 'first commit' foo foo
+commit d20 'second commit' bar bar
+commit d20 'third commit' baz baz
+commit d20 'fourth commit' foo foo2
+c1=`{R d20 rev-parse HEAD~3}
+c2=`{R d20 rev-parse HEAD~2}
+c3=`{R d20 rev-parse HEAD~1}
+R d20 repack -a -f -d -q
+pk=`{ls $lz/srv/d20/.git/objects/pack/*.pack}
+idx=`{ls $lz/srv/d20/.git/objects/pack/*.idx}
+off=`{R d20 show-index <$idx | awk '$2 == "'$c2'" { print $1 }'}
+# in the message of the second commit, stored uncompressed
+R d20 cat-file commit $c2 >$lz/c2
+n=`{awk '/second commit/ { exit } { n += length($0) + 1 } END { print n }' $lz/c2}
+chmod u+w $pk
+for(i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20){
+	dd -if $pk -bs 1 -iseek `{plus $off `{plus $n $i}} -count 6 >[2]/dev/null >$lz/peek
+	if(~ `{cat $lz/peek} second){
+		echo -n socond | dd -of $pk -bs 1 -oseek `{plus $off `{plus $n $i}} -trunc 0 >[2]/dev/null
+		i=done
+	}
+}
+check 'D020 setup: server is corrupt' no R d20 rev-list HEAD
+mnt d20
+m=$lz/mnt/d20
+check 'D020 fourth' same $m/HEAD/msg echo fourth commit
+check 'D020 third' same $m/object/$c3/msg echo third commit
+check 'D020 second is an error' no cat $m/object/$c2/msg
+check 'D020 error in ctl' nonempty `{ctl d20 error}
+check 'D020 first' eq foo `{ls -p $m/object/$c1/tree}
+check 'D020 first file' same $m/object/$c1/tree/foo echo foo
+check 'D020 cache fsck' G -C $lz/cache/d20 fsck --no-progress
+check 'D020 second not cached' no G -C $lz/cache/d20 cat-file -e $c2
+check 'D020 alive' same $m/HEAD/tree/foo echo foo2
+umnt d20
+
+# D021
+echo @@ refs to objects missing on the server @@
+good d21a
+h=`{echo hello world | R d21a hash-object -w --stdin}
+R d21a tag -a foo-tag -m 'Tags '^$h $h
+rm $lz/srv/d21a/.git/objects/^`{echo $h | sed 's,^..,&/,'}
+check 'D021 setup: blob gone' no R d21a cat-file -e $h
+mnt d21a
+m=$lz/mnt/d21a
+check 'D021 tag mirrored' eq foo-tag `{ls -p $m/branch/tags}
+check 'D021 good main' same $m/branch/heads/main/tree/good echo good
+check 'D021 tag is an error' no cat $m/branch/tags/foo-tag
+check 'D021 tag again' no cat $m/branch/tags/foo-tag
+check 'D021 alive' alive d21a
+umnt d21a
+
+good d21b
+echo deadbeefdeadbeefdeadbeefdeadbeefdeadbeef >$lz/srv/d21b/.git/refs/heads/missing
+ab=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+mp=`{R d21b cat-file commit HEAD | awk '{ print } /^tree/ { print "parent '^$ab^'" }' | R d21b hash-object -w --literally -t commit --stdin}
+R d21b update-ref refs/heads/missing-parent $mp
+mnt d21b
+m=$lz/mnt/d21b
+w=`{R d21b for-each-ref --format'=%(refname:strip=2)' refs/heads >[2]/dev/null}
+check 'D021 heads as advertised' eq $"w `{ls -p $m/branch/heads}
+check 'D021 good main' same $m/branch/heads/main/tree/good echo good
+check 'D021 missing ref is an error' no ls $m/branch/heads/missing/tree
+check 'D021 missing-parent parent' eq $ab `{cat $m/branch/heads/missing-parent/parent}
+check 'D021 missing-parent msg' same $m/branch/heads/missing-parent/msg echo good
+check 'D021 missing-parent tree' same $m/branch/heads/missing-parent/tree/good echo good
+check 'D021 object/absent' no ls $m/object/$ab/tree
+check 'D021 object/absent again' no ls $m/object/$ab/tree
+check 'D021 alive' alive d21b
+umnt d21b
+
+# D022
+echo @@ broken and null refs on the server @@
+mkrepo d22
+commit d22 Initial good good
+R d22 tag testtag
+touch $lz/srv/d22/.git/refs/heads/bogus
+echo 0000000000000000000000000000000000000000 >$lz/srv/d22/.git/refs/heads/zeros
+mnt d22
+m=$lz/mnt/d22
+check 'D022 heads' eq main `{ls -p $m/branch/heads}
+check 'D022 tags' eq testtag `{ls -p $m/branch/tags}
+G -C $lz/cache/d22 for-each-ref >/dev/null >[2]$lz/err
+check 'D022 cache refs clean' no test -s $lz/err
+check 'D022 alive' alive d22
+umnt d22
+
+finish

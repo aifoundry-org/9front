@@ -1,0 +1,152 @@
+#!/bin/rc
+# git/fs -r: concurrency, interruption, hostile servers (scenarios A069-A071)
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+tt=/usr/glenda/src/git-2.56.1/t/helper/test-tool
+
+# sums dir: name and sha1 of every file under dir
+fn sums {
+	@{cd $1 && for(f in `{walk -f -e p | sort}) echo $f `{sha1sum <$f | awk '{print $1}'}}
+}
+
+# gitsums name rev: what sums should say of the tree of rev
+fn gitsums {
+	R $1 ls-tree -r $2 | awk -F'	' '{ split($1, f, " "); print $2, f[3] }' | sort >$lz/ls
+	for(l in `{awk '{print NR}' $lz/ls}){
+		x=`{sed -n $l^p $lz/ls}
+		echo $x(1) `{R $1 cat-file blob $x(2) | sha1sum | awk '{print $1}'}
+	}
+}
+
+# shallowok name: the shallow file of the cache is one hash per line, no repeats
+fn shallowok {
+	_f=$lz/cache/$1/.git/shallow
+	if(test -f $_f){
+		~ `{awk 'length($0) != 40 || $0 !~ /^[0-9a-f]+$/' $_f | wc -l} 0 &&
+		~ `{sort $_f | uniq -d | wc -l} 0
+	}
+	if not
+		status=''
+}
+
+echo @@ A069 concurrent reads of missing blobs @@
+mkrepo s69
+mkdir -p $lz/srv/s69/d1 $lz/srv/s69/d2
+for(i in `{seq 1 50}){
+	$tt genrandom a$i 102400 >$lz/srv/s69/d1/f$i
+	$tt genrandom b$i 102400 >$lz/srv/s69/d2/f$i
+}
+commit s69 files
+mnt s69
+m=$lz/mnt/s69/HEAD/tree
+f0=`{fetches s69}
+for(i in `{seq 1 10}){
+	cat $m/d1/f$i >/dev/null &
+	cat $m/d2/f$i >/dev/null &
+	cat $m/d1/f`{echo $i + 25 | hoc} >/dev/null &
+}
+cat $m/d1/f1 >/dev/null &
+cat $m/d2/f1 >/dev/null &
+ls -l $m/d1 >/dev/null &
+ls -l $m/d2 >/dev/null &
+wait
+f1=`{fetches s69}
+echo 34 concurrent requests cost `{echo $f1 - $f0 | hoc} fetches
+check 'A069 alive' alive s69
+check 'A069 at most a fetch a request' test `{echo $f1 - $f0 | hoc} -le 34
+gitsums s69 HEAD >$lz/want69
+sums $m >$lz/got69
+check 'A069 all files right' cmp $lz/want69 $lz/got69
+check 'A069 fsck' C s69 fsck
+check 'A069 shallow' shallowok s69
+check 'A069 sizes' eq 102400 `{ls -l $m/d1/f7 | awk '{print $6}'}
+umnt s69
+
+echo @@ A070 two instances on one cache @@
+mkdir -p $lz/mnt/s70b
+mnt s69
+if(@{cd $lz/cache/s69 && git/fs -r ssh://fake$lz/srv/s69 -m $lz/mnt/s70b -w $lz/wire} >[2]$lz/err){
+	echo second instance runs
+	ma=$lz/mnt/s69/HEAD/tree
+	mb=$lz/mnt/s70b/HEAD/tree
+	# what the first did not read yet
+	for(i in `{seq 11 25}){
+		cat $ma/d2/f$i >/dev/null &
+		cat $mb/d2/f`{echo $i + 25 | hoc} >/dev/null &
+	}
+	wait
+	commit s69 more n new
+	echo fetch >$lz/mnt/s69/ctl &
+	echo fetch >$lz/mnt/s70b/ctl &
+	wait
+	check 'A070 first alive' alive s69
+	check 'A070 second alive' eval 'cat $lz/mnt/s70b/ctl >/dev/null'
+	check 'A070 first sees the new commit' same $ma/n echo new
+	check 'A070 second sees the new commit' same $mb/n echo new
+	gitsums s69 HEAD >$lz/want70
+	sums $ma >$lz/got70
+	check 'A070 first: all files right' cmp $lz/want70 $lz/got70
+	sums $mb >$lz/got70
+	check 'A070 second: all files right' cmp $lz/want70 $lz/got70
+	unmount $lz/mnt/s70b
+}
+if not{
+	echo second instance refused: `{cat $lz/err}
+	check 'A070 refused clearly' grep -s 'lock|in use|busy' $lz/err
+}
+check 'A070 fsck' C s69 fsck
+check 'A070 shallow' shallowok s69
+check 'A070 refs' eq `{R s69 rev-parse HEAD} `{C s69 rev-parse HEAD}
+umnt s69
+
+echo @@ A071 interrupted fetch @@
+mkrepo s71
+$tt genrandom big 8388608 >$lz/srv/s71/big
+commit s71 big small 'small file'
+# an ssh whose output is cut short while $lz/cut exists
+cat >$lz/sshcut <<'!'
+#!/bin/rc
+if(~ $1 -e)
+	shift 2
+shift
+if(test -f /n/lazy/cut)
+	rc -c $"* | read -c 65536
+if not
+	exec rc -c $"*
+!
+chmod +x $lz/sshcut
+mkdir -p $lz/wirecut $lz/cache/s71 $lz/mnt/s71
+gitwire -S $lz/sshcut -m $lz/wirecut
+# the cut is by bytes over a whole connection: refs, commits, trees and
+# the small file fit, the big file does not
+touch $lz/cut
+@{cd $lz/cache/s71 && git/fs -r ssh://fake$lz/srv/s71 -m $lz/mnt/s71 -w $lz/wirecut}
+m=$lz/mnt/s71/HEAD/tree
+check 'A071 small file' same $m/small echo 'small file'
+f0=`{fetches s71}
+check 'A071 cut read fails' no eval 'cat $m/big >/dev/null'
+check 'A071 alive' alive s71
+echo error: `{ctl s71 error}
+p=$lz/cache/s71/.git/objects/pack
+ls $p
+check 'A071 every pack has its idx' eval 'for(f in `{ls $p | grep ''\.pack$''}) test -f `{echo $f | sed ''s/\.pack$/.idx/''}'
+check 'A071 every idx has its pack' eval 'for(f in `{ls $p | grep ''\.idx$''}) test -f `{echo $f | sed ''s/\.idx$/.pack/''}'
+check 'A071 every promisor has its pack' eval 'for(f in `{ls $p | grep ''\.promisor$''}) test -f `{echo $f | sed ''s/\.promisor$/.pack/''}'
+check 'A071 fsck after the cut' C s71 fsck
+rm $lz/cut
+f1=`{fetches s71}
+check 'A071 read again' same $m/big R s71 cat-file blob HEAD:big
+f2=`{fetches s71}
+echo the cut read cost `{echo $f1 - $f0 | hoc}, the retry `{echo $f2 - $f1 | hoc} fetches
+check 'A071 the retry is one fetch' eq 1 `{echo $f2 - $f1 | hoc}
+check 'A071 fsck' C s71 fsck
+unmount $lz/mnt/s71
+@{cd $lz/cache/s71 && git/fs -r ssh://fake$lz/srv/s71 -m $lz/mnt/s71 -w $lz/wirecut}
+check 'A071 after a restart' same $m/big R s71 cat-file blob HEAD:big
+check 'A071 after a restart: no fetch' eq 0 `{fetches s71}
+unmount $lz/mnt/s71
+unmount $lz/wirecut
+
+finish

@@ -12,6 +12,14 @@ git/fs
 .B -m
 .I mtpt
 ]
+[
+.B -r
+.I url
+[
+.B -w
+.I wiremtpt
+]
+]
 
 .SH DESCRIPTION
 
@@ -78,6 +86,62 @@ hierarchy are the same as the date of the commit.
 Trees are presented as directory listings, and blobs
 as files.
 
+.SS Remote repositories
+With
+.BR -r ,
+.I git/fs
+serves the repository at
+.I url
+without cloning it first.
+The current directory holds a cache of it, a
+.B .git
+repository made on first use, and objects are fetched into it
+when they are first read, using Git protocol version 2 through
+the files of
+.IR gitwire (4)
+mounted on
+.I wiremtpt
+(default
+.BR /mnt/gitwire ),
+which reaches ssh, git and http(s) URLs.
+.PP
+The branches, tags and
+.B HEAD
+of the remote are copied into the cache when
+.I git/fs
+starts, with the commits they name and all of their trees, as a
+clone with
+.B --filter=blob:none
+.B --depth=1
+would.
+Other commits are fetched the same way when they are first read,
+without their parents; reading a directory fetches the files in it that are not
+yet in the cache in one request, and walking to a file fetches it.
+Reading what is in the cache needs no connection.
+.PP
+The cache is a partial clone that
+.IR git-scm
+also reads: the remote is its promisor, and
+.B .git/shallow
+lists the commits whose parents have not been fetched.
+.PP
+In this mode
+.B ctl
+also shows the remote, the number of fetches and of objects asked
+for, and the last error, which a failing walk cannot report.
+Messages written to it:
+.TP
+.B fetch
+Copies the refs of the remote again.
+.TP
+.BI prefetch " path
+Fetches in one request all files below
+.IR path ,
+a commit or tree in the file system such as
+.B HEAD
+or
+.BR branch/heads/main/tree/src .
+
 .SH FILES
 .TP
 .B .git
@@ -90,13 +154,23 @@ The git repository being mounted.
 .SH "SEE ALSO"
 .IR git (1)
 .IR hg (1)
-.IR hgfs (4)
+.IR hgfs (4),
+.IR gitwire (4)
 
 .SH BUGS
 Symlinks are only partially supported.
 Symlinks are treated as regular files when reading.
 Modifying symlinks is unsupported.
 
+.PP
+Tree entries whose names Plan 9 cannot represent
+are not shown.
+.PP
+In remote mode only SHA-1 repositories are supported, and the
+server must speak protocol version 2.
+Without
+.B uploadpack.allowFilter
+on the server, commits are fetched with their files.
 .PP
 There is no way to inspect the raw objects. This is
 a feature that would be useful for debugging.

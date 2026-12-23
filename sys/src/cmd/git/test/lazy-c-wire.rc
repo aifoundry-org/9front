@@ -1,0 +1,506 @@
+#!/bin/rc
+# git/fs -r: the protocol, its transports and url forms
+# (scenarios C068-C078 and C082 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+# an ssh that logs its arguments, as <arg>, and runs
+# git-upload-pack on the path of the command
+cat >$lz/lssh <<'!'
+#!/bin/rc
+{
+	for(a in $*)
+		echo -n '<'^$a^'>'
+	echo
+} >>/n/lazy/lssh.log
+if(test -f /n/lazy/sshfail){
+	echo 'ssh: connect to host nowhere port 22: Connection refused' >[1=2]
+	exit 255
+}
+c=$*($#*)
+p=`{echo $c | sed 's/^[^ ]* //; s/^''//; s/''$//; s/''\\''''/''/g'}
+exec git-upload-pack $"p
+!
+chmod +x $lz/lssh
+mkdir -p $lz/lw
+gitwire -S $lz/lssh -m $lz/lw
+
+# lmnt name url: mounts url through the logging ssh
+fn lmnt {
+	mkdir -p $lz/cache/$1 $lz/mnt/$1
+	@{cd $lz/cache/$1 && git/fs -r $2 -m $lz/mnt/$1 -w $lz/lw}
+}
+
+# lastssh: the last command the logging ssh ran
+fn lastssh {
+	if(test -f $lz/lssh.log)
+		tail -1 $lz/lssh.log
+	status=''
+}
+
+# mnterr name pattern: the mount failed, or its ctl has an
+# error matching the pattern
+fn mnterr {
+	if(! test -f $lz/mnt/$1/ctl)
+		status=''
+	if not if(grep -s '^error .*('^$2^')' $lz/mnt/$1/ctl)
+		status=''
+	if not{
+		echo '	ctl:' `{cat $lz/mnt/$1/ctl}
+		status='no error'
+	}
+}
+
+# umnt name, if mounted
+fn qumnt {
+	if(test -f $lz/mnt/$1/ctl)
+		umnt $1
+	status=''
+}
+
+# timed s cmd...: cmd ends in s seconds, with its status
+fn timed {
+	_s=$1
+	shift
+	rm -f $lz/tstat
+	{
+		$* >$lz/tout >[2=1]
+		echo $status >$lz/tstat
+	} &
+	_p=$apid
+	_i=0
+	while(test -e /proc/$_p && test $_i -lt $_s){
+		sleep 1
+		_i=`{echo $_i + 1 | hoc}
+	}
+	if(test -e /proc/$_p){
+		echo kill >/proc/$_p/note
+		echo '	still running after' $_s s
+		status=hung
+	}
+	if not{
+		_st=`{cat $lz/tstat >[2]/dev/null}
+		if(! test -f $lz/tstat)
+			_st='no status'
+		if(! ~ $#_st 0)
+			cat $lz/tout
+		status=$"_st
+	}
+}
+
+# ends s cmd...: cmd ends in s seconds, failing or not
+fn ends {
+	timed $* >/dev/null
+	_t=$status
+	if(~ $_t hung)
+		status=hung
+	if not
+		status=''
+}
+
+echo @@ protocol versions @@
+# C068
+srv v
+commit v one a a
+GIT_PROTOCOL=() /bin/git-scm/git-upload-pack --http-backend-info-refs --stateless-rpc $lz/srv/v >$lz/v0adv
+check 'C068 git-scm speaks v0 then' no grep -s 'version 2' $lz/v0adv
+m=$lz/mnt/v
+creset
+canned 1 0 $lz/v0adv
+mkdir -p $lz/canned/2 $lz/canned/3
+cp $lz/v0adv $lz/canned/2/0
+cp $lz/v0adv $lz/canned/3/0
+check 'C068 v0 server: mount ends' ends 30 quiet cmnt v
+check 'C068 v0 server: error naming the version' mnterr v 'version|protocol|v2'
+check 'C068 no refs taken from it' no test -f $lz/cache/v/.git/refs/heads/main
+qumnt v
+
+# C069
+G init -q -b main --object-format'=sha256' $lz/srv/s256
+R s256 config uploadpack.allowFilter true
+m=$lz/mnt/s256
+check 'C069 empty sha256: mount ends' ends 30 quiet mnt s256
+check 'C069 empty sha256: error' mnterr s256 'sha256|sha-256|object.format|hash'
+qumnt s256
+commit s256 one a a
+fresh s256
+check 'C069 sha256: mount ends' ends 30 quiet mnt s256
+check 'C069 sha256: error' mnterr s256 'sha256|sha-256|object.format|hash'
+check 'C069 sha256: no HEAD' no test -f $m/HEAD/msg
+qumnt s256
+
+echo @@ framing @@
+# C070
+srv p
+commit p one a a
+commit p two b b
+m=$lz/mnt/p
+mnt p
+cat $m/HEAD/tree/a >/dev/null
+umnt p
+fn lsrefscase {
+	creset
+	echo -n $2 >$lz/case
+	for(n in 1 2 3){
+		canned $n 1 $lz/case
+		touch $lz/canned/$n/end.1
+	}
+	check 'C070 ls-refs '^$1^': mount ends' ends 30 quiet cmnt p
+	check 'C070 ls-refs '^$1^': error' mnterr p .
+	check 'C070 ls-refs '^$1^': cached HEAD still read' same $m/HEAD/msg echo two
+	check 'C070 ls-refs '^$1^': survives' alive p
+	qumnt p
+}
+lsrefscase 'non-hex length' zzzzzzzz
+lsrefscase 'length 0003' 0003
+lsrefscase 'length past the end' 00ff0123abcd
+lsrefscase 'eof in a length' 00
+M=`{R p rev-parse HEAD}
+fn fetchcase {
+	fresh p
+	creset
+	for(n in 1 2 3){
+		canned $n 2 $lz/case
+		touch $lz/canned/$n/end.2
+	}
+	check 'C070 fetch '^$1^': mount ends' ends 30 quiet cmnt p
+	check 'C070 fetch '^$1^': error' mnterr p .
+	check 'C070 fetch '^$1^': survives' alive p
+	check 'C070 fetch '^$1^': nothing half made' nopartial p
+	qumnt p
+}
+pkt acknowledgments ready 0000 >$lz/case
+fetchcase 'ready, no delim'
+pkt bogus-section 'x' 0000 >$lz/case
+fetchcase 'unknown section'
+pkt packfile >$lz/case
+echo -n 0100 >>$lz/case
+fetchcase 'truncated packfile section'
+
+# C071
+srv r
+commit r one a a
+M=`{R r rev-parse HEAD}
+m=$lz/mnt/r
+mnt r
+du -a $lz/cache/r | awk '{print $2}' | grep -v '/\.git/(objects|refs)(/|$)' | sort >$lz/files.good
+cp $lz/cache/r/.git/config $lz/config.good
+umnt r
+fresh r
+pkt $M^' HEAD symref-target:/etc/passwd' \
+	$M^' refs/heads/main' \
+	$M^' refs/heads/../../config' \
+	$M^' refs/heads/a/../../../x' \
+	$M^' refs/heads/.lock' \
+	$M^' refs/heads/x..y' \
+	$M^' refs/heads/ctl' \
+	$M^' refs/tags/../../../../escape' \
+	$M^' ../../outside' \
+	'abc123 refs/heads/short' \
+	'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz refs/heads/nonhex' \
+	0000 >$lz/badrefs
+creset
+canned 1 1 $lz/badrefs
+check 'C071 mount ends' ends 30 quiet cmnt r
+check 'C071 main works' same $m/branch/heads/main/msg echo one
+check 'C071 HEAD is not /etc/passwd' no grep -s passwd $m/ctl
+heads=`{ls $m/branch/heads | sed 's,.*/,,'}
+check 'C071 the good names are listed' oneof $"heads main
+du -a $m/branch >$lz/lsr
+fn nomatch {
+	if(grep $1 $2 >$lz/matched){
+		sed 's/^/	listed: /' $lz/matched
+		status=listed
+	}
+	if not
+		status=''
+}
+check 'C071 no bad names listed' nomatch '\.\.|\.lock|short|nonhex|escape|outside|config' $lz/lsr
+check 'C071 ctl still ctl' grep -s '^remote ' $m/ctl
+check 'C071 the cache''s config untouched' cmp $lz/cache/r/.git/config $lz/config.good
+for(f in $lz/cache/r/x $lz/cache/r/.git/x $lz/cache/escape $lz/cache/r/escape $lz/cache/r/.git/escape $lz/escape $lz/cache/outside $lz/cache/r/outside)
+	check 'C071 nothing at '^$f no test -e $f
+du -a $lz/cache/r | awk '{print $2}' | grep -v '/\.git/(objects|refs)(/|$)' | sort >$lz/files.bad
+check 'C071 no other file written' cmp $lz/files.bad $lz/files.good
+check 'C071 survives' alive r
+umnt r
+
+echo @@ server errors @@
+# C072
+srv e
+commit e one a a b b
+m=$lz/mnt/e
+creset
+cmnt e
+cat $m/HEAD/tree/a >/dev/null
+umnt e
+cp $lz/cap/1/3 $lz/real.3
+fn errcase {
+	fresh e
+	creset
+	canned 1 3 $lz/case
+	touch $lz/canned/1/end.3
+	cmnt e
+	check 'C072 '^$1^': read errs' timed 30 no cat $m/HEAD/tree/a
+	check 'C072 '^$1^': the words' mnterr e $2
+	check 'C072 '^$1^': nothing half made' nopartial e
+	check 'C072 '^$1^': later read' same $m/HEAD/tree/b echo b
+	umnt e
+}
+pkt 'ERR custom failure here' >$lz/case
+errcase 'ERR packet' 'custom failure here'
+{
+	pkt packfile
+	awk 'BEGIN { printf "%04x%c", 5 + 22, 3 }'
+	echo -n 'fatal: banded failure.'
+} >$lz/case
+errcase 'band 3' 'banded failure'
+sz=`{wc -c <$lz/real.3}
+dd -if $lz/real.3 -bs `{echo $sz / 2 | hoc} -count 1 >$lz/case >[2]/dev/null
+errcase 'half a response' '.'
+R e config uploadpackfilter.allow false
+fresh e
+quiet mnt e
+check 'C072 filter refused: the server''s words' grep -s '^error .*filter' $m/ctl
+umnt e
+R e config --unset uploadpackfilter.allow
+
+# C073
+srv u
+dd -if /dev/random -bs 4096 -count 4 -of $lz/srv/u/big >[2]/dev/null
+commit u one s s
+bh=`{R u rev-parse HEAD:big}
+echo $bh | R u pack-objects -q $lz/srv/u/.git/objects/pack/pack >$lz/u.name
+R u config uploadpack.blobpackfileuri $bh^' '^`{cat $lz/u.name}^' http://127.0.0.1:1/p.pack'
+m=$lz/mnt/u
+mnt u
+check 'C073 blobpackfileuri set: the blob inline' same $m/HEAD/tree/big cat $lz/srv/u/big
+umnt u
+R u config --unset uploadpack.blobpackfileuri
+sh=`{R u rev-parse HEAD:s}
+echo $sh | R u pack-objects -q --stdout >$lz/s.pack
+{
+	pkt packfile-uris $bh^' http://127.0.0.1:1/p.pack' 0001
+	packresp $lz/s.pack
+} >$lz/case
+fresh u
+creset
+canned 1 3 $lz/case
+cmnt u
+check 'C073 packfile-uris not asked for: big errs' timed 30 unreadable $m/HEAD/tree/big
+check 'C073 survives' alive u
+check 'C073 big later' same $m/HEAD/tree/big cat $lz/srv/u/big
+umnt u
+
+# C074
+srv c
+commit c one a a
+R c config transfer.advertiseObjectInfo true
+R c config uploadpack.advertiseBundleURIs true
+R c config lsrefs.unborn ignore
+m=$lz/mnt/c
+touch $lz/tracing
+creset
+cmnt c
+check 'C074 more capabilities: HEAD' same $m/HEAD/msg echo one
+check 'C074 more capabilities: a' same $m/HEAD/tree/a echo a
+check 'C074 the server took every request' no grep -s 'ERR|fatal|unknown' $lz/trace
+grep 'upload-pack< ' $lz/trace | sed 's/.*upload-pack< //' | awk '{print $1}' | sed 's/=.*//' | sort -u >$lz/sent
+echo gitfs sent: `{cat $lz/sent}
+check 'C074 only lines upload-pack knows' no grep -v '^(command|agent|object-format|0000|0001|ref-prefix|symrefs|peel|unborn|want|have|done|deepen|deepen-since|deepen-not|filter|thin-pack|ofs-delta|no-progress|include-tag|shallow|wait-for-done|server-option|session-id)$' $lz/sent
+umnt c
+rm -f $lz/tracing $lz/trace
+R c config --unset transfer.advertiseObjectInfo
+R c config --unset uploadpack.advertiseBundleURIs
+R c config --unset lsrefs.unborn
+fn advcase {
+	fresh c
+	creset
+	for(n in 1 2 3)
+		canned $n 0 $lz/adv
+	cmnt c
+	check 'C074 '^$1^': HEAD' same $m/HEAD/msg echo one
+	check 'C074 '^$1^': a' same $m/HEAD/tree/a echo a
+	umnt c
+}
+pkt 'version 2' 'agent=git/2.99' 'ls-refs=unborn' 'fetch=shallow wait-for-done filter' 'frobnicate=1' 'server-option' 'object-format=sha1' 'object-info' 'bundle-uri' 0000 >$lz/adv
+advcase 'unknown capability'
+pkt 'version 2' 'ls-refs' 'fetch=shallow filter' 'object-format=sha1' 0000 >$lz/adv
+advcase 'no agent'
+
+echo @@ url forms @@
+# C075
+srv w
+commit w one a a
+m=$lz/mnt/w
+fn urlcase {
+	fresh w
+	lmnt w $1
+	check 'C075 '^$1^': HEAD' same $m/HEAD/msg echo one
+	check 'C075 '^$1^': ssh args' eq $2 `{lastssh}
+	umnt w
+}
+urlcase ssh://host$lz/srv/w '<-e><GIT_PROTOCOL><host><git-upload-pack ''/n/lazy/srv/w''>'
+urlcase ssh://host:2222$lz/srv/w '<-e><GIT_PROTOCOL><tcp!host!2222><git-upload-pack ''/n/lazy/srv/w''>'
+urlcase ssh://user@host$lz/srv/w '<-e><GIT_PROTOCOL><user@host><git-upload-pack ''/n/lazy/srv/w''>'
+urlcase git+ssh://host$lz/srv/w '<-e><GIT_PROTOCOL><host><git-upload-pack ''/n/lazy/srv/w''>'
+urlcase host:$lz/srv/w '<-e><GIT_PROTOCOL><host><git-upload-pack ''/n/lazy/srv/w''>'
+urlcase 'ssh://[::1]:22'^$lz/srv/w '<-e><GIT_PROTOCOL><tcp!::1!22><git-upload-pack ''/n/lazy/srv/w''>'
+urlcase ssh://host/~/srv/w '<-e><GIT_PROTOCOL><host><git-upload-pack ''~/srv/w''>'
+mkrepo 'pa th'
+commit 'pa th' one
+urlcase ssh://host$lz/srv/pa%20th '<-e><GIT_PROTOCOL><host><git-upload-pack ''/n/lazy/srv/pa th''>'
+mkrepo 'q''q'
+commit 'q''q' one
+urlcase ssh://host$lz/srv/q''''q '<-e><GIT_PROTOCOL><host><git-upload-pack ''/n/lazy/srv/q''\''''q''>'
+
+# C076
+fn refused {
+	fresh w
+	rm -f $lz/lssh.log
+	quiet lmnt w $1
+	check 'C076 '^$1^': refused' mnterr w $2
+	check 'C076 '^$1^': ssh not run' no test -s $lz/lssh.log
+	qumnt w
+}
+refused 'ssh://-oProxyCommand=touch%20pwned/srv' 'strange|host'
+refused '-oProxyCommand=touch pwned:srv' 'strange|host|url'
+refused 'ssh://-u@host/srv' 'strange|host|user'
+check 'C076 no pwned file' no test -e $lz/cache/w/pwned
+mkrepo '-repo'
+commit '-repo' dash
+fresh w
+quiet lmnt w ssh://host/-repo
+check 'C076 /-repo: not an option to upload-pack' eq '<-e><GIT_PROTOCOL><host><git-upload-pack ''/-repo''>' `{lastssh}
+qumnt w
+fresh w
+lmnt w ssh://host$lz/srv/-repo
+check 'C076 full path to -repo works' same $m/HEAD/msg echo dash
+umnt w
+fresh w
+quiet mnt w 'git://127.0.0.1:1/srv%0a'
+check 'C076 newline in a git:// path refused' mnterr w 'newline'
+qumnt w
+
+# C077: git-scm's ls-remote says what the path names
+GIT_SSH=$lz/ssh
+GIT_SSH_VARIANT=simple
+srv fwork
+commit fwork foo f f
+G clone -q --bare $lz/srv/fwork $lz/srv/foo.git
+srv bar
+commit bar bar b b
+mkdir -p $lz/srv/baz
+echo not git >$lz/srv/baz/x
+srv bzwork
+commit bzwork baz z z
+G clone -q --bare $lz/srv/bzwork $lz/srv/baz.git
+m=$lz/mnt/sel
+for(p in foo foo.git bar bar/.git baz baz.git){
+	u=ssh://fake$lz/srv/$p
+	h=`{G ls-remote $u HEAD >[2]/dev/null | awk '{print $1}'}
+	fresh sel
+	quiet mnt sel $u
+	if(~ $#h 0)
+		check 'C077 '^$p^': no repository for git-scm, an error' mnterr sel .
+	if not
+		check 'C077 '^$p^': HEAD as git-scm''s' eq $h `{cat $m/HEAD/hash >[2]/dev/null}
+	qumnt sel
+}
+GIT_SSH=()
+GIT_SSH_VARIANT=()
+
+echo @@ git daemon @@
+# C078
+srv dm
+commit dm one a a
+mkrepo hidden
+commit hidden secret
+cat >$lz/nohook <<'!'
+#!/bin/rc
+exit no
+!
+chmod +x $lz/nohook
+mkdir -p $lz/ip/localhost $lz/ip/127.0.0.1
+srv iplocal
+commit iplocal localhost
+srv ipnum
+commit ipnum number
+G clone -q --bare $lz/srv/iplocal $lz/ip/localhost/srv
+G clone -q --bare $lz/srv/ipnum $lz/ip/127.0.0.1/srv
+# daemon port flags...: a git daemon, in its own note group
+fn daemon {
+	_dp=$1
+	shift
+	@{rfork s; exec /bin/git-scm/git daemon --reuseaddr --listen'='127.0.0.1 --port'='$_dp $* >>$lz/daemon.log >[2=1]} &
+	daemons=($daemons $apid)
+}
+fn killdaemons {
+	for(_p in $daemons)
+		if(test -e /proc/$_p)
+			echo kill >/proc/$_p/notepg
+	daemons=()
+}
+fn sigexit {
+	killdaemons
+}
+daemons=()
+daemon 19418 --export-all --base-path'='$lz/srv
+daemon 19419 --base-path'='$lz/srv
+daemon 19420 --export-all --access-hook'='$lz/nohook --base-path'='$lz/srv
+daemon 19421 --export-all --interpolated-path'='$lz/ip/%H%D
+sleep 3
+m=$lz/mnt/dm
+mnt dm git://127.0.0.1:19418/dm
+check 'C078 git://: HEAD' same $m/HEAD/msg echo one
+check 'C078 git://: a' same $m/HEAD/tree/a echo a
+check 'C078 git://: two fetches' eq 2 `{fetches dm}
+umnt dm
+fn dmerr {
+	fresh dm
+	quiet mnt dm $1
+	check 'C078 '^$1^': error' mnterr dm $2
+	check 'C078 '^$1^': no HEAD' no test -f $m/HEAD/msg
+	qumnt dm
+}
+dmerr git://127.0.0.1:19418/nope 'not exported|access denied|does not|no such'
+dmerr git://127.0.0.1:19419/hidden 'not exported|access denied'
+dmerr git://127.0.0.1:19420/dm 'not exported|access denied'
+fresh dm
+mnt dm git://localhost:19421/srv
+check 'C078 interpolated: localhost' same $m/HEAD/msg echo localhost
+umnt dm
+fresh dm
+mnt dm git://127.0.0.1:19421/srv
+check 'C078 interpolated: 127.0.0.1' same $m/HEAD/msg echo number
+umnt dm
+killdaemons
+
+echo @@ failures @@
+# C082
+srv ok
+commit ok fine
+m=$lz/mnt/nf
+fn failcase {
+	fresh nf
+	quiet $3 nf $1
+	check 'C082 '^$1^': error' mnterr nf $2
+	qumnt nf
+	$3 nf ssh://fake$lz/srv/ok
+	check 'C082 '^$1^': then a good url in the dir' same $m/HEAD/msg echo fine
+	umnt nf
+}
+failcase ssh://fake$lz/srv/nope 'does not appear to be a git repository' mnt
+failcase git://127.0.0.1:1/nope 'refused|connect|dial|hungup' mnt
+touch $lz/sshfail
+fresh nf
+quiet lmnt nf ssh://nowhere/x
+check 'C082 ssh fails: error' mnterr nf 'refused|connect|255|hungup'
+qumnt nf
+rm -f $lz/sshfail
+lmnt nf ssh://host$lz/srv/ok
+check 'C082 ssh fails: then a good url in the dir' same $m/HEAD/msg echo fine
+umnt nf
+
+finish

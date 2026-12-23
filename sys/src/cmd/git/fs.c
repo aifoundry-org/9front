@@ -90,6 +90,38 @@ vlong	nextqid = Qmax;
 
 static Object*	walklink(Gitaux *, char *, int, int, int*);
 
+static char*
+objerr(void)
+{
+	static char err[ERRMAX];
+
+	if(remote == nil)
+		return Ebadobj;
+	rerrstr(err, sizeof(err));
+	return err;
+}
+
+/* follows annotated tags to what they tag */
+static Object*
+peel(Object *o)
+{
+	char *p, *e;
+	Hash h;
+
+	/* tags cannot loop, as each names the hash of the next */
+	while(o != nil && o->type == GTag){
+		p = o->data;
+		e = o->data + o->size;
+		if(e - p < 47 || strncmp(p, "object ", 7) != 0)
+			break;
+		if(hparse(&h, p + 7) == -1)
+			break;
+		unref(o);
+		o = lazyobject(h, 0);
+	}
+	return o;
+}
+
 vlong
 qpath(Crumb *p, int idx, vlong id, vlong t)
 {
@@ -236,18 +268,36 @@ gtreegen(int i, Dir *d, void *p)
 	Object *o, *l, *e;
 	Gitaux *aux;
 	Crumb *c;
-	int m;
+	int j, m;
 
 	aux = p;
 	c = crumb(aux, 0);
 	e = c->obj;
+	/* a .git in a tree cannot be walked to, so it is not listed */
+	if(QDIR(&c->qid) == Qtree)
+		for(j = 0; j <= i && j < e->tree->nent; j++)
+			if(strcmp(e->tree->ent[j].name, ".git") == 0)
+				i++;
 	if(i >= e->tree->nent)
 		return -1;
 	m = e->tree->ent[i].mode;
 	if(e->tree->ent[i].ismod)
 		o = emptydir();
-	else if((o = readobject(e->tree->ent[i].h)) == nil)
-		sysfatal("could not read object %H: %r", e->tree->ent[i].h);
+	else if((o = lazyobject(e->tree->ent[i].h, enttype(&e->tree->ent[i]))) == nil){
+		/* list what cannot be read, empty */
+		d->qid.vers = 0;
+		d->qid.type = enttype(&e->tree->ent[i]) == GTree ? QTDIR : 0;
+		d->qid.path = qpath(c, i, -1-i, aux->qdir);
+		d->mode = m;
+		d->atime = c->mtime;
+		d->mtime = c->mtime;
+		d->uid = estrdup9p(username);
+		d->gid = estrdup9p(groupname);
+		d->muid = estrdup9p(username);
+		d->name = estrdup9p(e->tree->ent[i].name);
+		d->length = 0;
+		return 0;
+	}
 	if(e->tree->ent[i].islink)
 		if((l = walklink(aux, o->data, o->size, 0, &m)) != nil)
 			o = l;
@@ -305,6 +355,10 @@ gcommitgen(int i, Dir *d, void *p)
 		d->name = estrdup9p("author");
 		d->qid.path = qpath(c, i, o->id, Qauthor);
 		break;
+	case 5:
+		d->name = estrdup9p("committer");
+		d->qid.path = qpath(c, i, o->id, Qcommitter);
+		break;
 	default:
 		free(d->uid);
 		free(d->gid);
@@ -355,7 +409,7 @@ objgen(int i, Dir *d, void *p)
 	return -1;
 }
 
-static void
+static char*
 objread(Req *r, Gitaux *aux)
 {
 	Object *o;
@@ -369,6 +423,12 @@ objread(Req *r, Gitaux *aux)
 		readbuf(r, o->data, o->size);
 		break;
 	case GTree:
+		/*
+		 * Fetch the missing files of a directory at once;
+		 * if that fails, gtreegen asks for them one by one.
+		 */
+		if(r->ifcall.offset == 0)
+			lazytree(o, 0);
 		dirread9p(r, gtreegen, aux);
 		break;
 	case GCommit:
@@ -377,6 +437,7 @@ objread(Req *r, Gitaux *aux)
 	default:
 		sysfatal("invalid object type %d", o->type);
 	}
+	return nil;
 }
 
 static void
@@ -423,40 +484,89 @@ gitattach(Req *r)
 static Object*
 walklink(Gitaux *aux, char *link, int nlink, int ndotdot, int *mode)
 {
-	char *p, *e, *path;
-	Object *o, *n;
-	int i;
+	char *path, *p, *e, *t;
+	Object *o, **dir;
+	Dirent *d;
+	int i, n, ndir, nlinks;
 
+	/* the trees the link is under, innermost last */
+	ndir = 0;
+	for(i = ndotdot; i < aux->ncrumb && crumb(aux, i)->obj->type == GTree; i++)
+		ndir++;
+	if(ndir == 0)
+		return nil;
+	dir = emalloc(ndir * sizeof(Object*));
+	for(i = 0; i < ndir; i++)
+		dir[ndir-1-i] = crumb(aux, ndotdot+i)->obj;
+	n = ndir;
+
+	/*
+	 * As git does, each link on the way is
+	 * followed in turn; what leaves the tree,
+	 * or goes on for too long, is no file.
+	 */
 	path = emalloc(nlink + 1);
 	memcpy(path, link, nlink);
-	cleanname(path);
-
-	o = crumb(aux, ndotdot)->obj;
-	assert(o->type == GTree);
-	for(p = path; *p; p = e){
-		n = nil;
+	nlinks = 0;
+	p = path;
+	while(1){
+		o = nil;
+		while(*p == '/')
+			p++;
+		if(*p == 0){
+			o = dir[n-1];
+			break;
+		}
 		e = p + strcspn(p, "/");
 		if(*e == '/')
-			*e++ = '\0';
-		/*
-		 * cleanname guarantees these show up at the start of the name,
-		 * which allows trimming them from the end of the trail of crumbs
-		 * instead of needing to keep track of full parentage.
-		 */
-		if(strcmp(p, "..") == 0)
-			n = crumb(aux, ++ndotdot)->obj;
-		else if(o->type == GTree)
-			for(i = 0; i < o->tree->nent; i++)
-				if(strcmp(o->tree->ent[i].name, p) == 0){
-					*mode = o->tree->ent[i].mode;
-					n = readobject(o->tree->ent[i].h);
-					break;
-				}
-		o = n;
-		if(o == nil)
+			*e++ = 0;
+		if(strcmp(p, ".") == 0){
+			p = e;
+			continue;
+		}
+		if(strcmp(p, "..") == 0){
+			if(--n == 0)
+				break;
+			p = e;
+			continue;
+		}
+		if(dir[n-1]->type != GTree)
 			break;
+		d = nil;
+		for(i = 0; i < dir[n-1]->tree->nent; i++)
+			if(strcmp(dir[n-1]->tree->ent[i].name, p) == 0){
+				d = &dir[n-1]->tree->ent[i];
+				break;
+			}
+		if(d == nil || d->ismod)
+			break;
+		if((o = lazyobject(d->h, enttype(d))) == nil)
+			break;
+		if(d->islink){
+			if(++nlinks > 40 || o->size == 0 || o->data[0] == '/'){
+				o = nil;
+				break;
+			}
+			t = emalloc(o->size + 1 + strlen(e) + 1);
+			memcpy(t, o->data, o->size);
+			t[o->size] = '/';
+			strcpy(t + o->size + 1, e);
+			free(path);
+			path = p = t;
+			continue;
+		}
+		*mode = d->mode;
+		dir = erealloc(dir, (n+1) * sizeof(Object*));
+		dir[n++] = o;
+		if(*e != 0 && o->type != GTree){
+			o = nil;
+			break;
+		}
+		p = e;
 	}
 	free(path);
+	free(dir);
+	/* a link to where it is cannot be walked */
 	for(i = 0; o != nil && i < aux->ncrumb; i++)
 		if(crumb(aux, i)->obj == o)
 			return nil;
@@ -484,14 +594,16 @@ objwalk1(Qid *q, Object *o, Crumb *p, Crumb *c, char *name, vlong qdir, Gitaux *
 			if(strcmp(o->tree->ent[i].name, name) != 0)
 				continue;
 			m = o->tree->ent[i].mode;
-			w = readobject(o->tree->ent[i].h);
-			if(!w && o->tree->ent[i].ismod)
+			/* a submodule is served empty */
+			if(o->tree->ent[i].ismod)
 				w = emptydir();
+			else
+				w = lazyobject(o->tree->ent[i].h, enttype(&o->tree->ent[i]));
 			if(w && o->tree->ent[i].islink)
 				if((l = walklink(aux, w->data, w->size, 1, &m)) != nil)
 					w = l;
 			if(!w)
-				return Ebadobj;
+				return objerr();
 			q->type = (w->type == GTree) ? QTDIR : 0;
 			q->path = qpath(p, i, w->id, qdir);
 			c->mode = m;
@@ -504,7 +616,7 @@ objwalk1(Qid *q, Object *o, Crumb *p, Crumb *c, char *name, vlong qdir, Gitaux *
 		break;
 	case  GCommit:
 		q->type = 0;
-		c->mtime = o->commit->mtime;
+		c->mtime = o->commit->ctime;
 		c->mode = 0644;
 		assert(qdir == Qcommit || qdir == Qobject || qdir == Qtree || qdir == Qhead || qdir == Qcommitter);
 		if(strcmp(name, "msg") == 0)
@@ -522,9 +634,9 @@ objwalk1(Qid *q, Object *o, Crumb *p, Crumb *c, char *name, vlong qdir, Gitaux *
 			q->path = qpath(p, 4, o->id, Qtree);
 			unref(c->obj);
 			c->mode = DMDIR | gitdirmode;
-			c->obj = readobject(o->commit->tree);
+			c->obj = lazyobject(o->commit->tree, GTree);
 			if(c->obj == nil)
-				sysfatal("could not read object %H: %r", o->commit->tree);
+				e = objerr();
 		}
 		else
 			e = Eexist;
@@ -539,17 +651,20 @@ objwalk1(Qid *q, Object *o, Crumb *p, Crumb *c, char *name, vlong qdir, Gitaux *
 static Object *
 readref(char *pathstr)
 {
-	char buf[128], path[128], *p, *e;
+	char buf[Pathmax], path[Pathmax], *p, *e;
 	Hash h;
-	int n, f;
+	int n, f, depth;
 
 	snprint(path, sizeof(path), "%s", pathstr);
-	while(1){
+	for(depth = 0;; depth++){
+		if(depth == 10)
+			return nil;
 		if((f = open(path, OREAD)) == -1)
 			return nil;
-		if((n = readn(f, buf, sizeof(buf) - 1)) == -1)
-			return nil;
+		n = readn(f, buf, sizeof(buf) - 1);
 		close(f);
+		if(n == -1)
+			return nil;
 		buf[n] = 0;
 		if(strncmp(buf, "ref:", 4) !=  0)
 			break;
@@ -565,13 +680,13 @@ readref(char *pathstr)
 	if(hparse(&h, buf) == -1)
 		return nil;
 
-	return readobject(h);
+	return peel(lazyobject(h, 0));
 }
 
 static char*
 gitwalk1(Fid *fid, char *name, Qid *q)
 {
-	char path[128];
+	char path[Pathmax];
 	Gitaux *aux;
 	Crumb *c, *o;
 	char *e;
@@ -620,30 +735,39 @@ gitwalk1(Fid *fid, char *name, Qid *q)
 		}
 		break;
 	case Qbranch:
-		if(strcmp(aux->refpath, ".git/refs/heads") == 0 && strcmp(name, "HEAD") == 0)
+		snprint(path, sizeof(path), "%s/%s", aux->refpath, name);
+		/* heads/HEAD is HEAD, unless there is a branch so named */
+		if(strcmp(aux->refpath, ".git/refs/heads") == 0 && strcmp(name, "HEAD") == 0
+		&& access(path, AEXIST) == -1)
 			snprint(path, sizeof(path), ".git/HEAD");
-		else
-			snprint(path, sizeof(path), "%s/%s", aux->refpath, name);
 		q->type = QTDIR;
 		d = dirstat(path);
 		if(d && d->qid.type == QTDIR)
 			q->path = qpath(o, Qbranch, branchid(aux, path), Qbranch);
-		else if(d && (c->obj = readref(path)) != nil)
-			q->path = qpath(o, Qbranch, c->obj->id, Qcommit);
-		else
+		else if(d && (c->obj = readref(path)) != nil){
+			/* a tag may name a blob */
+			if(c->obj->type == GBlob){
+				q->type = 0;
+				q->path = qpath(o, Qbranch, c->obj->id, Qobject);
+			}else
+				q->path = qpath(o, Qbranch, c->obj->id, Qcommit);
+		}else
 			e = Eexist;
-		if(d != nil)
+		if(d != nil){
 			c->mode = d->mode & ~0222;
+			if(q->type == QTDIR)
+				c->mode |= DMDIR|0111;
+		}
 		free(d);
 		break;
 	case Qobject:
 		if(c->obj){
 			e = objwalk1(q, o->obj, o, c, name, Qobject, aux);
 		}else{
-			if(hparse(&h, name) == -1)
+			if(strlen(name) != 2*sizeof(h.h) || hparse(&h, name) == -1)
 				return Ebadobj;
-			if((c->obj = readobject(h)) == nil)
-				return Ebadobj;
+			if((c->obj = lazyobject(h, 0)) == nil)
+				return objerr();
 			if(c->obj->type == GBlob || c->obj->type == GTag){
 				c->mode = 0644;
 				q->type = 0;
@@ -750,9 +874,28 @@ readctl(Req *r)
 	if(strstr(s, "refs/") == s)
 		s += strlen("refs/");
 
-	snprint(data, sizeof(data), "branch %s\nrepo %s\n", s, gitdir);
+	e = seprint(data, data + sizeof(data), "branch %s\nrepo %s\n", s, gitdir);
+	if(remote != nil){
+		e = seprint(e, data + sizeof(data), "remote %s\nfetches %d\nwants %d\n", remote, nfetch, nwant);
+		if(lasterr[0] != 0)
+			seprint(e, data + sizeof(data), "error %s\n", lasterr);
+	}
 	readstr(r, data);
 	return nil;
+}
+
+/* the bytes of an identity, which need not be UTF-8 */
+static void
+readident(Req *r, char *id, char *buf, int nbuf)
+{
+	int n;
+
+	n = id != nil ? strlen(id) : 0;
+	if(n > nbuf - 1)
+		n = nbuf - 1;
+	memmove(buf, id, n);
+	buf[n++] = '\n';
+	readbuf(r, buf, n);
 }
 
 static void
@@ -774,13 +917,13 @@ gitread(Req *r)
 		break;
 	case Qbranch:
 		if(o)
-			objread(r, aux);
+			e = objread(r, aux);
 		else
 			dirread9p(r, branchgen, aux);
 		break;
 	case Qobject:
 		if(o)
-			objread(r, aux);
+			e = objread(r, aux);
 		else
 			dirread9p(r, objgen, aux);
 		break;
@@ -795,12 +938,10 @@ gitread(Req *r)
 		readstr(r, buf);
 		break;
 	case Qauthor:
-		snprint(buf, sizeof(buf), "%s\n", o->commit->author);
-		readstr(r, buf);
+		readident(r, o->commit->author, buf, sizeof(buf));
 		break;
 	case Qcommitter:
-		snprint(buf, sizeof(buf), "%s\n", o->commit->committer);
-		readstr(r, buf);
+		readident(r, o->commit->committer, buf, sizeof(buf));
 		break;
 	case Qctl:
 		e = readctl(r);
@@ -810,11 +951,11 @@ gitread(Req *r)
 		if(o == nil)
 			r->ofcall.count = 0;
 		else
-			objread(r, aux);
+			e = objread(r, aux);
 		break;
 	case Qcommit:
 	case Qtree:
-		objread(r, aux);
+		e = objread(r, aux);
 		break;
 	default:
 		e = Egreg;
@@ -835,10 +976,13 @@ gitopen(Req *r)
 		respond(r, "botched mode");
 		break;
 	case OWRITE:
-		respond(r, Eperm);
+	case ORDWR:
+		if(QDIR(&r->fid->qid) != Qctl || remote == nil)
+			respond(r, Eperm);
+		else
+			respond(r, nil);
 		break;
 	case OREAD:
-	case ORDWR:
 		respond(r, nil);
 		break;
 	case OEXEC:
@@ -848,6 +992,122 @@ gitopen(Req *r)
 			respond(r, nil);
 		break;
 	}
+}
+
+/*
+ * Finds the object at a path in the
+ * file system, as walks do.
+ */
+static Object*
+pathobject(char *path)
+{
+	char *f[64], buf[512], ref[Pathmax];
+	Object *o, *n;
+	int i, j, nf;
+	Hash h;
+
+	snprint(buf, sizeof(buf), "%s", path);
+	nf = getfields(buf, f, nelem(f), 1, "/");
+	o = nil;
+	i = 0;
+	if(nf > 0 && strcmp(f[0], "HEAD") == 0){
+		o = readref(".git/HEAD");
+		i = 1;
+	}else if(nf > 1 && strcmp(f[0], "object") == 0){
+		if(hparse(&h, f[1]) == -1){
+			werrstr(Ebadobj);
+			return nil;
+		}
+		o = lazyobject(h, 0);
+		i = 2;
+	}else if(nf > 0 && strcmp(f[0], "branch") == 0){
+		snprint(ref, sizeof(ref), ".git/refs");
+		for(i = 1; i < nf; i++){
+			seprint(ref + strlen(ref), ref + sizeof(ref), "/%s", f[i]);
+			if(access(ref, AEXIST) != 0)
+				break;
+			if((o = readref(ref)) != nil){
+				i++;
+				break;
+			}
+		}
+	}
+	if(o == nil){
+		werrstr("%s: %s", path, Eexist);
+		return nil;
+	}
+	for(; i < nf; i++){
+		n = nil;
+		if(o->type == GCommit && strcmp(f[i], "tree") == 0)
+			n = lazyobject(o->commit->tree, GTree);
+		else if(o->type == GTree){
+			for(j = 0; j < o->tree->nent; j++)
+				if(strcmp(o->tree->ent[j].name, f[i]) == 0){
+					n = lazyobject(o->tree->ent[j].h, enttype(&o->tree->ent[j]));
+					break;
+				}
+		}
+		unref(o);
+		if(n == nil){
+			werrstr("%s: %s", path, Eexist);
+			return nil;
+		}
+		o = n;
+	}
+	return o;
+}
+
+static char*
+prefetch(char *path)
+{
+	Object *o;
+	Hash h;
+	int r;
+
+	if((o = pathobject(path)) == nil)
+		return objerr();
+	if(o->type == GCommit){
+		h = o->commit->tree;
+		unref(o);
+		if((o = lazyobject(h, GTree)) == nil)
+			return objerr();
+	}
+	r = 0;
+	if(o->type == GTree)
+		r = lazytree(o, 1);
+	unref(o);
+	if(r == -1)
+		return objerr();
+	return nil;
+}
+
+static void
+gitwrite(Req *r)
+{
+	char buf[512], *f[2], *e;
+	int n;
+
+	if(QDIR(&r->fid->qid) != Qctl || remote == nil){
+		respond(r, Eperm);
+		return;
+	}
+	n = r->ifcall.count;
+	if(n >= sizeof(buf))
+		n = sizeof(buf)-1;
+	memcpy(buf, r->ifcall.data, n);
+	buf[n] = 0;
+	e = nil;
+	n = tokenize(buf, f, nelem(f));
+	if(n == 1 && strcmp(f[0], "fetch") == 0){
+		if(lazyrefs() == -1)
+			e = objerr();
+	}else if(n == 2 && strcmp(f[0], "prefetch") == 0)
+		e = prefetch(f[1]);
+	else
+		e = "unknown ctl message";
+	if(e == nil)
+		r->ofcall.count = r->ifcall.count;
+	respond(r, e);
 }
 
 static void
@@ -872,20 +1132,95 @@ gitstat(Req *r)
 	respond(r, nil);
 }
 
+static char*
+walk1(Fid *f, char *name, void*)
+{
+	char *e;
+	Qid q;
+
+	if((e = gitwalk1(f, name, &q)) != nil)
+		return e;
+	f->qid = q;
+	return nil;
+}
+
+static char*
+clone1(Fid *o, Fid *n, void*)
+{
+	return gitclone(o, n);
+}
+
+/*
+ * Each request notes itself, so that a flush
+ * can interrupt the fetch it waits on.
+ */
+static void
+serve(Req *r)
+{
+	*lazycur = r;
+	switch(r->ifcall.type){
+	case Tattach:	gitattach(r);	break;
+	case Twalk:	walkandclone(r, walk1, clone1, nil);	break;
+	case Topen:	gitopen(r);	break;
+	case Tread:	gitread(r);	break;
+	case Twrite:	gitwrite(r);	break;
+	case Tstat:	gitstat(r);	break;
+	}
+	*lazycur = nil;
+}
+
+static void
+gitflush(Req *r)
+{
+	if(lazypid != 0 && lazyreq == r->oldreq){
+		lazyintr = 1;
+		postnote(PNPROC, lazypid, "interrupt");
+	}
+	respond(r, nil);
+}
+
 Srv gitsrv = {
-	.attach=gitattach,
-	.walk1=gitwalk1,
-	.clone=gitclone,
-	.open=gitopen,
-	.read=gitread,
-	.stat=gitstat,
+	.attach=serve,
+	.walk=serve,
+	.open=serve,
+	.read=serve,
+	.write=serve,
+	.stat=serve,
+	.flush=gitflush,
 	.destroyfid=gitdestroyfid,
 };
+
+/*
+ * Serving a remote, requests run in several
+ * processes; one that dies would leave the
+ * others waiting for it, so all go.
+ */
+extern void	(*_sysfatal)(char*, va_list);
+
+static void
+fatal(char *fmt, va_list arg)
+{
+	char buf[ERRMAX];
+
+	vseprint(buf, buf+sizeof(buf), fmt, arg);
+	fprint(2, "%s: %s\n", argv0, buf);
+	postnote(PNGROUP, getpid(), "kill");
+	exits(buf);
+}
+
+static void
+lazywait1(int on)
+{
+	if(on)
+		srvrelease(&gitsrv);
+	else
+		srvacquire(&gitsrv);
+}
 
 void
 usage(void)
 {
-	fprint(2, "usage: %s [-d]\n", argv0);
+	fprint(2, "usage: %s [-d] [-m mtpt] [-r url [-w wiremtpt]]\n", argv0);
 	fprint(2, "\t-d:	debug\n");
 	exits("usage");
 }
@@ -893,14 +1228,11 @@ usage(void)
 void
 main(int argc, char **argv)
 {
-	char repo[512];
+	char repo[512], *url;
 	int nelt;
 	Dir *d;
 
-	gitinit(repo, sizeof(repo), &nelt);
-	if(chdir(repo) == -1)
-		sysfatal("chdir: %r");
-
+	url = nil;
 	ARGBEGIN{
 	case 'd':
 		chatty9p++;
@@ -908,12 +1240,38 @@ main(int argc, char **argv)
 	case 'm':
 		mntpt = EARGF(usage());
 		break;
+	case 'r':
+		url = EARGF(usage());
+		break;
+	case 'w':
+		wiremtpt = EARGF(usage());
+		break;
 	default:
 		usage();
 		break;
 	}ARGEND;
 	if(argc != 0)
 		usage();
+
+	if(url == nil){
+		gitinit(repo, sizeof(repo), &nelt);
+		if(chdir(repo) == -1)
+			sysfatal("chdir: %r");
+	}else{
+		/* the repository in the current directory caches the remote */
+		interactive = 0;
+		if(lazyinit(url) == -1)
+			sysfatal("%r");
+		gitinit(nil, 0, nil);
+		/* a new cache needs the remote; an old one does not */
+		if(lazyrefs() == -1){
+			if(lazyfresh){
+				lazyforget();
+				sysfatal("%s: %r", url);
+			}
+			fprint(2, "git/fs: %s: %r\n", url);
+		}
+	}
 
 	if((d = dirstat(".git")) == nil)
 		sysfatal("dirstat .git: %r");
@@ -923,6 +1281,13 @@ main(int argc, char **argv)
 
 	branches = emalloc(sizeof(char*));
 	branches[0] = nil;
+	lazycur = privalloc();
+	*lazycur = nil;
+	if(url != nil){
+		lazywait = lazywait1;
+		rfork(RFNOTEG);
+		_sysfatal = fatal;
+	}
 	postmountsrv(&gitsrv, nil, mntpt, MCREATE);
 	exits(nil);
 }

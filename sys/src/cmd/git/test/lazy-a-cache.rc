@@ -1,0 +1,289 @@
+#!/bin/rc
+# git/fs -r: laziness and the cache (scenarios A001-A022)
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+mkrepo s1
+commit s1 one a a b bb c/c ccc
+
+mkrepo s2
+for(i in `{seq -w 0 19})
+	echo content$i >$lz/srv/s2/f$i
+commit s2 twenty c/c ccc
+
+echo @@ A001 commit fetch brings trees, no blobs @@
+mntas a1 s1
+m=$lz/mnt/a1
+check 'A001 dir stat' test -d $m/HEAD/tree/c
+check 'A001 one fetch' eq 1 `{fetches a1}
+w=`{hashes s1 HEAD:a HEAD:b HEAD:c/c}
+check 'A001 trees present, blobs missing' eq $"w `{missing a1 HEAD}
+check 'A001 commit and trees not missing' eq 3 `{C a1 rev-list --objects --missing'=print' HEAD | grep -v '^[?]' | wc -l}
+check 'A001 cache fsck' C a1 fsck --no-progress
+umnt a1
+
+echo @@ A002 a listing fetches its blobs at once @@
+mntas a2 s2
+m=$lz/mnt/a2
+test -d $m/HEAD/tree
+check 'A002 walk is one fetch' eq 1 `{fetches a2}
+lens $m/HEAD/tree >$lz/got
+check 'A002 listing is one fetch' eq 2 `{fetches a2}
+check 'A002 sizes as git has them' same $lz/got gitlens s2 HEAD
+check 'A002 read after listing' same $m/HEAD/tree/f07 echo content07
+check 'A002 relisting' delta a2 0 ls -l $m/HEAD/tree
+check 'A002 no fetch for read' eq 2 `{fetches a2}
+check 'A002 only c/c missing' eq `{R s2 rev-parse HEAD:c/c} `{missing a2 HEAD}
+
+# A006
+for(p in $lz/cache/a2/.git/objects/pack/*.pack){
+	b=`{basename $p .pack}
+	check 'A006 promisor for '^$b test -f $lz/cache/a2/.git/objects/pack/$b.promisor
+	check 'A006 verify-pack '^$b C a2 verify-pack $lz/cache/a2/.git/objects/pack/$b.idx
+}
+check 'A006 promisor count' eq `{ls $lz/cache/a2/.git/objects/pack/*.pack | wc -l} `{ls $lz/cache/a2/.git/objects/pack/*.promisor | wc -l}
+check 'A006 fetched blob in a pack' eval 'C a2 verify-pack -v $lz/cache/a2/.git/objects/pack/*.idx | grep -s ''^''`{R s2 rev-parse HEAD:f07}'
+check 'A006 cat-file -e f13' C a2 cat-file -e `{R s2 rev-parse HEAD:f13}
+check 'A006 cache fsck' C a2 fsck --no-progress
+
+# A007
+check 'A007 promisor' eq true `{C a2 config remote.origin.promisor}
+check 'A007 filter' eq blob:none `{C a2 config remote.origin.partialclonefilter}
+check 'A007 format version' eq 1 `{C a2 config core.repositoryformatversion}
+check 'A007 extension' eq origin `{C a2 config extensions.partialclone}
+check 'A007 git-dir' eval 'C a2 rev-parse --git-dir >/dev/null'
+check 'A007 log' eval 'C a2 log -1 >/dev/null'
+umnt a2
+
+echo @@ A003 reading one file fetches one blob @@
+mntas a3 s1
+m=$lz/mnt/a3
+check 'A003 content' same $m/HEAD/tree/a echo a
+check 'A003 two fetches' eq 2 `{fetches a3}
+w=`{hashes s1 HEAD:b HEAD:c/c}
+check 'A003 b and c/c missing' eq $"w `{missing a3 HEAD}
+umnt a3
+
+echo @@ A004 one blob at several paths @@
+mkrepo s4
+commit s4 one 1.txt 111 2.txt 222 path0/a/b/c/1.txt 111 path1/b/c/1.txt 111 path2/1.txt 111 path3/1.txt 111 path3/2.txt 222
+mntas a4 s4
+m=$lz/mnt/a4
+check 'A004 first' same $m/HEAD/tree/1.txt echo 111
+check 'A004 one fetch' eq 2 `{fetches a4}
+for(p in path0/a/b/c path1/b/c path2 path3)
+	check 'A004 '^$p same $m/HEAD/tree/$p/1.txt echo 111
+check 'A004 no more fetches' eq 2 `{fetches a4}
+umnt a4
+
+echo @@ A005 object/hash of a missing blob, tree, commit @@
+mkrepo s5
+commit s5 foo foo.t foo
+R s5 tag foo
+commit s5 bar bar.t bar
+R s5 tag -d foo >/dev/null
+B=`{R s5 rev-parse HEAD:foo.t}
+T=`{R s5 rev-parse 'HEAD^^{tree}'}
+K=`{R s5 rev-parse 'HEAD^'}
+mntas a5 s5
+m=$lz/mnt/a5
+check 'A005 blob' delta a5 1 cat $m/object/$B
+check 'A005 blob content' same $m/object/$B R s5 cat-file blob $B
+check 'A005 tree' delta a5 1 ls $m/object/$T
+w=`{R s5 ls-tree --name-only $T}
+check 'A005 tree names' eq $"w `{ls $m/object/$T | sed 's,.*/,,'}
+check 'A005 commit' delta a5 1 cat $m/object/$K/msg
+check 'A005 commit msg' same $m/object/$K/msg echo foo
+umnt a5
+mntas a5 s5
+check 'A005 restart: blob' same $m/object/$B R s5 cat-file blob $B
+w=`{R s5 ls-tree --name-only $T}
+check 'A005 restart: tree' eq $"w `{ls $m/object/$T | sed 's,.*/,,'}
+check 'A005 restart: commit' same $m/object/$K/msg echo foo
+check 'A005 restart: no fetches' eq 0 `{fetches a5}
+umnt a5
+
+echo @@ A008 git-scm fetches lazily through the cache @@
+mntas a8 s1
+m=$lz/mnt/a8
+test -d $m/HEAD/tree
+np=`{ls $lz/cache/a8/.git/objects/pack/*.pack | wc -l}
+check 'A008 git lazy fetch' eq bb `{Cs a8 cat-file -p HEAD:b}
+check 'A008 new promisor pack' eq `{echo $np + 1 | hoc} `{ls $lz/cache/a8/.git/objects/pack/*.promisor | wc -l}
+check 'A008 gitfs sees it' delta a8 0 cat $m/HEAD/tree/b
+check 'A008 content' same $m/HEAD/tree/b echo bb
+check 'A008 c/c still missing' eval 'GIT_NO_LAZY_FETCH=1 no Cs a8 cat-file -e HEAD:c/c'
+# rc leaves an empty GIT_NO_LAZY_FETCH, which upload-pack would not override
+rm -f /env/GIT_NO_LAZY_FETCH
+umnt a8
+
+echo @@ A009 shallow bookkeeping @@
+mkrepo s9
+for(i in 1 2 3 4 5)
+	commit s9 c$i f $i
+mntas a9 s9
+m=$lz/mnt/a9
+test -d $m/HEAD/tree
+check 'A009 shallow' eq true `{C a9 rev-parse --is-shallow-repository}
+check 'A009 log is c5' eq c5 `{C a9 log --format'=%s'}
+check 'A009 parent costs nothing' delta a9 0 cat $m/HEAD/parent
+p4=`{cat $m/HEAD/parent}
+check 'A009 parent walk' delta a9 1 ls $m/object/$p4
+p3=`{cat $m/object/$p4/parent}
+check 'A009 grandparent walk' delta a9 1 ls $m/object/$p3
+check 'A009 log c5 c4 c3' eq 'c5 c4 c3' `{C a9 log --format'=%s'}
+check 'A009 shallow is c3' eq `{R s9 rev-parse 'HEAD~2'} `{cat $lz/cache/a9/.git/shallow}
+check 'A009 fsck' C a9 fsck --no-progress
+umnt a9
+
+echo @@ A010 restart offline @@
+mntas a10 s1
+m=$lz/mnt/a10
+cat $m/HEAD/tree/a >/dev/null
+ls -l $m/HEAD/tree/c >/dev/null
+umnt a10
+mv $lz/srv/s1 $lz/srv/s1.gone
+mntas a10 s1 >[2]/dev/null
+check 'A010 mounted' test -d $m/HEAD/tree
+check 'A010 a' same $m/HEAD/tree/a echo a
+check 'A010 c/c' same $m/HEAD/tree/c/c echo ccc
+check 'A010 no fetches' eq 0 `{fetches a10}
+check 'A010 b fails' no cat $m/HEAD/tree/b
+check 'A010 error names the remote' eval 'ctl a10 error | grep -s ''srv/s1'''
+check 'A010 alive' same $m/HEAD/tree/a echo a
+umnt a10
+mv $lz/srv/s1.gone $lz/srv/s1
+
+echo @@ A011 object the server no longer has @@
+mkrepo s11
+commit s11 one a a b bb
+mntas a11 s11
+m=$lz/mnt/a11
+test -d $m/HEAD/tree
+hb=`{R s11 rev-parse HEAD:b}
+rm $lz/srv/s11/.git/objects/`{echo $hb | sed 's,^(..),\1/,'}
+check 'A011 b fails' no cat $m/HEAD/tree/b
+check 'A011 no partial data' eq 0 `{cat $m/HEAD/tree/b >[2]/dev/null | wc -c}
+check 'A011 error set' nonempty `{ctl a11 error}
+check 'A011 a' same $m/HEAD/tree/a echo a
+ls -l $m/HEAD/tree >/dev/null >[2]/dev/null
+check 'A011 alive after listing' same $m/HEAD/tree/a echo a
+check 'A011 retried' eval '_f=`{fetches a11}; cat $m/HEAD/tree/b >[2]/dev/null; ! ~ `{fetches a11} $_f'
+check 'A011 fsck' C a11 fsck --no-progress
+# t0000: a tree naming blobs nobody has
+{for(i in 1 2 3 4 5)
+	echo '100644 blob 000000000000000000000000000000000000000'^$i^'	missing'^$i
+} | R s11 update-index --add --index-info
+mt=`{R s11 write-tree --missing-ok}
+mc=`{echo missing | R s11 commit-tree $mt}
+R s11 update-ref refs/heads/missing $mc
+echo fetch >$m/ctl
+check 'A011 branch with missing blobs' test -d $m/branch/heads/missing/tree
+check 'A011 missing blob fails' no cat $m/branch/heads/missing/tree/missing3
+check 'A011 present blob' same $m/branch/heads/missing/tree/a echo a
+check 'A011 alive' same $m/HEAD/tree/a echo a
+umnt a11
+
+echo @@ A012 server that is itself a partial clone @@
+mkrepo tmp12
+commit tmp12 a a.t a
+G clone -q --filter'=blob:none' --no-local --no-checkout $lz/srv/tmp12 $lz/srv/s12 >[2]/dev/null
+R s12 config uploadpack.allowFilter true
+cat >$lz/evil <<'!'
+#!/bin/rc
+touch /n/lazy/script-executed
+exit 1
+!
+chmod +x $lz/evil
+R s12 config remote.origin.uploadpack $lz/evil
+rm -rf $lz/srv/tmp12
+mntas a12 s12
+m=$lz/mnt/a12
+check 'A012 tree' test -d $m/HEAD/tree
+check 'A012 a.t fails' no cat $m/HEAD/tree/a.t
+check 'A012 server did not lazy-fetch' no test -f $lz/script-executed
+check 'A012 alive' eval 'cat $m/ctl >/dev/null'
+umnt a12
+
+echo @@ A013 A014 gitlinks @@
+mkrepo s13
+for(s in sub1 sub2){
+	mkrepo s13/$s
+	commit s13/$s $s f $s
+}
+echo all >$lz/srv/s13/Makefile
+R s13 add Makefile sub1 sub2 >[2]/dev/null
+R s13 commit -q -m subs
+mk=`{R s13 rev-parse HEAD:Makefile}
+c1=`{R s13 rev-parse HEAD}
+bt=`{{
+	echo '100644 blob '^$mk^'	Makefile'
+	echo '160000 commit 0000000000000000000000000000000000000000	broken'
+	echo '160000 commit deadbeefdeadbeefdeadbeefdeadbeefdeadbeef	sub3'
+} | R s13 mktree}
+R s13 update-ref refs/heads/bogus `{echo bogus | R s13 commit-tree $bt}
+st=`{{
+	echo '160000 commit '^$c1^'	self'
+	echo '100644 blob '^$mk^'	Makefile'
+} | R s13 mktree}
+R s13 update-ref refs/heads/selfmod `{echo self | R s13 commit-tree $st}
+mntas a13 s13
+m=$lz/mnt/a13
+check 'A013 listing fetches Makefile only' delta a13 1 ls -l $m/HEAD/tree
+for(s in sub1 sub2){
+	check 'A013 '^$s^' is a dir' test -d $m/HEAD/tree/$s
+	check 'A013 '^$s^' is empty' eq '' `{ls $m/HEAD/tree/$s}
+	check 'A013 '^$s^' no fetch' delta a13 0 ls $m/HEAD/tree/$s
+}
+for(s in broken sub3){
+	check 'A013 '^$s^' is a dir' test -d $m/branch/heads/bogus/tree/$s
+	check 'A013 '^$s^' is empty' eq '' `{ls $m/branch/heads/bogus/tree/$s}
+	check 'A013 '^$s^' no fetch' delta a13 0 ls $m/branch/heads/bogus/tree/$s
+}
+check 'A013 bogus listing' eq 'Makefile broken sub3' `{ls $m/branch/heads/bogus/tree | sed 's,.*/,,'}
+check 'A013 no error' eq '' `{ctl a13 error}
+check 'A014 self is an empty dir' eq '' `{ls $m/branch/heads/selfmod/tree/self}
+check 'A014 no fetch' delta a13 0 ls $m/branch/heads/selfmod/tree/self
+check 'A014 dir' test -d $m/branch/heads/selfmod/tree/self
+umnt a13
+
+echo @@ A015 deltas in one response @@
+mkrepo s15
+seq 1 40000 >$lz/srv/s15/big.txt
+sed 's/^20000$/changed/' $lz/srv/s15/big.txt >$lz/srv/s15/big2.txt
+commit s15 big
+R s15 repack -q -adf --window'=50' --depth'=50'
+check 'A015 server has a delta' eval 'R s15 verify-pack -v $lz/srv/s15/.git/objects/pack/*.idx | awk ''$2 == "blob" && NF == 7'' | grep -s .'
+mntas a15 s15
+m=$lz/mnt/a15
+check 'A015 one fetch for the listing' delta a15 1 ls -l $m/HEAD/tree
+check 'A015 big.txt' same $m/HEAD/tree/big.txt R s15 cat-file blob HEAD:big.txt
+check 'A015 big2.txt' same $m/HEAD/tree/big2.txt R s15 cat-file blob HEAD:big2.txt
+umnt a15
+
+echo @@ A016 deep delta chain @@
+mkrepo s16
+awk 'BEGIN {
+	for(i = 1; i <= 200; i++){
+		f = f "line " i " of the file that grows\n"
+		printf "commit refs/heads/main\ncommitter C <c@x> %d +0000\ndata 3\nc%d\n", 1000000 + i, i % 10
+		printf "M 100644 inline f\ndata %d\n%s\n", length(f), f
+	}
+}' | R s16 fast-import --quiet
+R s16 repack -q -adf --depth'=250' --window'=250'
+mntas a16 s16
+m=$lz/mnt/a16
+c=`{R s16 rev-parse HEAD}
+ok16=yes
+for(i in `{seq 0 10}){
+	if(! same $m/object/$c/tree/f R s16 show $c:f)
+		ok16=no
+	c=`{cat $m/object/$c/parent}
+}
+check 'A016 ten parents' eq yes $ok16
+check 'A016 fsck' C a16 fsck --no-progress
+check 'A016 verify-pack' eval 'for(i in $lz/cache/a16/.git/objects/pack/*.idx) C a16 verify-pack $i'
+umnt a16
+
+finish

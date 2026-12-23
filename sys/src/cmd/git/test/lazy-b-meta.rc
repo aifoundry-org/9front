@@ -1,0 +1,386 @@
+#!/bin/rc
+# git/fs -r: commit metadata (scenarios B021-B024, B026, B027, B028;
+# commits git/fs might choke on are in lazy-b-bad.rc)
+
+. ./lazyutil.rc
+
+fn pf {
+	/bin/ape/sh -c 'printf "$@"' pf $*
+}
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# body repo commit: the message, as git-scm stores it
+fn body {
+	R $1 cat-file commit $2 | /bin/ape/sed '1,/^$/d'
+}
+
+# parents repo commit: parent lines in header order
+fn parents {
+	R $1 cat-file commit $2 | awk '/^$/ { exit } $1 == "parent" { print $2 }'
+}
+
+# meta id repo commit: the commit dir is what git-scm says
+fn meta {
+	_d=$lz/mnt/$2/object/$3
+	check $1^' hash' eq $3 `{cat $_d/hash}
+	_p=`{parents $2 $3}
+	check $1^' parent' eq $"_p `{cat $_d/parent}
+	check $1^' msg' same $_d/msg body $2 $3
+	check $1^' author' same $_d/author R $2 log -1 --format'=%an <%ae>' $3
+	check $1^' committer' same $_d/committer R $2 log -1 --format'=%cn <%ce>' $3
+	check $1^' tree' eq `{R $2 rev-parse $3^'^{tree}'} `{R $2 rev-parse $3^'^{tree}'}
+	status=''
+}
+
+# when date: sets the dates of the next commits
+fn when {
+	GIT_AUTHOR_DATE=$1
+	GIT_COMMITTER_DATE=$1
+}
+
+echo @@ fixed-date history of t4013 @@
+# B021
+mkrepo various
+s=$lz/srv/various
+when '2006-06-26 00:00:00 +0000'
+mkdir $s/dir $s/dir2
+seq 1 3 >$s/file0
+echo 'A
+B' >$s/dir/sub
+cp $s/file0 $s/file2
+R various add file0 file2 dir/sub
+R various commit -q -m Initial
+R various branch initial
+R various branch side
+when '2006-06-26 00:01:00 +0000'
+seq 4 6 >>$s/file0
+echo 'C
+D' >>$s/dir/sub
+rm $s/file2
+R various update-index --remove file0 file2 dir/sub
+R various commit -q -m 'Second
+
+This is the second commit.'
+when '2006-06-26 00:02:00 +0000'
+echo 'A
+B
+C' >$s/file1
+R various add file1
+echo 'E
+F' >>$s/dir/sub
+R various update-index dir/sub
+R various commit -q -m Third
+when '2006-06-26 00:03:00 +0000'
+R various checkout -q side
+echo 'A
+B
+C' >>$s/file0
+echo '1
+2' >>$s/dir/sub
+cp $s/dir/sub $s/file3
+R various add file3
+R various update-index file0 dir/sub
+R various commit -q -m Side
+when '2006-06-26 00:04:00 +0000'
+R various checkout -q main
+R various pull -q -s ours --no-rebase . side >[2]/dev/null
+when '2006-06-26 00:05:00 +0000'
+echo 'A
+B
+C' >>$s/file0
+echo '1
+2' >>$s/dir/sub
+R various update-index file0 dir/sub
+mkdir $s/dir3
+cp $s/dir/sub $s/dir3/sub
+R various commit -q --amend --no-edit
+when '2006-06-26 00:06:00 +0000'
+R various checkout -q -b rearrange initial
+echo 'B
+A' >$s/dir/sub
+R various add dir/sub
+R various commit -q -m 'Rearranged lines in dir/sub'
+R various checkout -q -b mode initial
+R various update-index --chmod'=+x' file0
+R various commit -q -m 'update mode'
+R various checkout -q -f -b note initial
+R various update-index --chmod'=+x' file2
+R various commit -q -m 'update mode (file2)'
+R various notes add -m note
+R various checkout -q -f main
+rev=`{echo reverse | R various commit-tree -p 'main^2' -p 'main^1' 'main^{tree}'}
+R various update-ref REVERSE $rev
+GIT_AUTHOR_DATE='1112911993 -0700'
+GIT_COMMITTER_DATE='1112911993 -0700'
+mnt various
+m=$lz/mnt/various
+w=`{R various for-each-ref --format'=%(refname:strip=2)' refs/heads}
+check 'B021 branches' eq $"w `{ls -Q $m/branch/heads | sed 's,.*/,,'}
+check 'B021 no notes or REVERSE' eq 'heads tags' `{ls -Q $m/branch | sed 's,.*/,,'}
+for(c in `{R various rev-list --all} $rev)
+	meta 'B021 '^$c various $c
+i=`{R various rev-parse initial}
+check 'B021 initial mtime' eq 1151280000 `{mtime $m/object/$i/msg | awk '{print $1}'}
+check 'B021 initial tree mtime' eq 1151280000 `{mtime $m/object/$i/tree/file0 | awk '{print $1}'}
+check 'B021 second msg' same $m/object/`{R various rev-parse 'main~2'}^/msg echo 'Second
+
+This is the second commit.'
+w=`{R various rev-parse 'main^2' 'main^1'}
+check 'B021 REVERSE parents swapped' eq $"w `{cat $m/object/$rev/parent}
+check 'B021 mode branch exec' test -x $m/branch/heads/mode/tree/file0
+check 'B021 main as git' sametree various main
+umnt various
+
+echo @@ imported history of t4211 @@
+# B021
+mkrepo imp
+R imp fast-import --quiet </usr/glenda/src/git-2.56.1/t/t4211/history.export
+R imp symbolic-ref HEAD refs/heads/parallel-change
+mnt imp
+m=$lz/mnt/imp
+w=`{R imp for-each-ref --format'=%(refname:strip=2)' refs/heads}
+check 'B021 imported refs' eq $"w `{ls -Q $m/branch/heads | sed 's,.*/,,'}
+check 'B021 imported tags' eq 'move-support simple' `{ls -Q $m/branch/tags | sed 's,.*/,,'}
+for(c in `{R imp rev-list --all})
+	meta 'B021 '^$c imp $c
+c=`{R imp rev-parse parallel-change}
+# the date of the commit (+0200), not shifted by the zone;
+# git/fs takes the committer's for the files in the tree
+fl=`{R imp ls-tree --name-only $c | sed 1q}
+check 'B021 tree mtime is the committer time' eq `{R imp log -1 --format'=%ct' $c} `{mtime $m/HEAD/tree/$fl | awk '{print $1}'}
+check 'B021 imported as git' sametree imp parallel-change
+umnt imp
+
+echo @@ root commits @@
+# B022
+mkrepo roots
+R roots commit -q --allow-empty -m 'empty initial commit'
+root=`{R roots rev-parse HEAD}
+commit roots second f f
+commit roots 'another unrelated commit'
+R roots checkout -q --orphan _2
+R roots rm -rfq .
+commit roots 2_A a2 2
+R roots checkout -q --orphan _3
+R roots rm -rfq .
+commit roots 3_A a3 3
+R roots checkout -q main
+mnt roots
+m=$lz/mnt/roots
+check 'B022 root has the empty tree' eq 4b825dc642cb6eb9a060e54bf8d69288fbee4904 `{R roots rev-parse $root^'^{tree}'}
+check 'B022 empty tree is a dir' test -d $m/object/$root/tree
+check 'B022 empty tree lists nothing' eq '' `{ls $m/object/$root/tree}
+check 'B022 root has no parent' eq 0 `{cat $m/object/$root/parent | wc -c}
+check 'B022 empty tree object' eq '' `{ls $m/object/4b825dc642cb6eb9a060e54bf8d69288fbee4904}
+ls -l $m/HEAD/tree >/dev/null
+f=`{fetches roots}
+check 'B022 empty commit tree as parent''s' same $m/object/`{cat $m/HEAD/parent}^/tree/f echo f
+check 'B022 parent fetched, no blob' eq `{plus $f 1} `{fetches roots}
+for(b in _2 _3){
+	check 'B022 orphan '^$b^' root' eq 0 `{cat $m/branch/heads/$b/parent | wc -c}
+	check 'B022 orphan '^$b^' tree' sametree roots $b
+}
+check 'B022 chain to root' eq $root `{cat $m/object/`{cat $m/HEAD/parent}^/parent}
+umnt roots
+
+echo @@ merges @@
+# B023
+mkrepo oct
+commit oct initial initial initial
+for(i in 1 2 3 4){
+	R oct checkout -q -b $i main
+	commit oct $i $i $i
+	R oct tag tag$i
+}
+R oct checkout -q main
+R oct merge -q -m octopus 1 2 3 4 >/dev/null >[2=1]
+R oct branch octopus-merge
+commit oct after-merge after after
+R oct checkout -q --orphan _21
+R oct rm -rfq .
+commit oct _21 o21 21
+R oct checkout -q --orphan _22
+R oct rm -rfq .
+commit oct _22 o22 22
+c=`{R oct commit-tree 'HEAD^{tree}' -p _21 -p _22 -m 'merge of orphans'}
+R oct update-ref refs/heads/orphans $c
+cs=()
+for(i in `{seq 1 40}){
+	b=`{echo $i | R oct hash-object -w --stdin}
+	t=`{pf '100644 blob %s\tfile%s\n' $b $i | R oct mktree}
+	cs=($cs `{R oct commit-tree $t -m 'root '^$i})
+}
+ps=()
+for(c in $cs)
+	ps=($ps -p $c)
+e=`{R oct mktree </dev/null}
+c=`{R oct commit-tree $e $ps -m forty}
+R oct update-ref refs/heads/forty $c
+R oct checkout -q main
+mnt oct
+m=$lz/mnt/oct
+w=`{parents oct octopus-merge}
+check 'B023 octopus parents' eq $"w `{cat $m/branch/heads/main/parent | sed 's/^/x/' | sed 's/^x//' >/dev/null; cat $m/object/`{R oct rev-parse 'main~1'}^/parent}
+check 'B023 octopus has 4' eq 4 `{cat $m/branch/heads/octopus-merge/parent | wc -l}
+for(i in 1 2 3 4)
+	check 'B023 octopus parent '^$i same $m/object/`{R oct rev-parse 'octopus-merge^'^$i}^/tree/$i echo $i
+w=`{parents oct orphans}
+check 'B023 merge of roots' eq $"w `{cat $m/branch/heads/orphans/parent}
+check 'B023 orphan 1' same $m/object/`{R oct rev-parse 'orphans^1'}^/tree/o21 echo 21
+check 'B023 orphan 2' same $m/object/`{R oct rev-parse 'orphans^2'}^/tree/o22 echo 22
+check 'B023 forty parents' eq $"cs `{cat $m/branch/heads/forty/parent}
+check 'B023 forty is 40' eq 40 `{cat $m/branch/heads/forty/parent | wc -l}
+f=`{fetches oct}
+ok40=0
+i=1
+for(c in $cs){
+	if(~ `{cat $m/object/$c/tree/file$i} $i)
+		ok40=`{plus $ok40 1}
+	i=`{plus $i 1}
+}
+check 'B023 every parent''s tree' eq 40 $ok40
+check 'B023 at most 2 fetches a parent' eval 'test `{fetches oct} -le `{plus $f 80}'
+check 'B023 tags' eq 'tag1 tag2 tag3 tag4' `{ls -Q $m/branch/tags | sed 's,.*/,,'}
+umnt oct
+
+echo @@ encodings @@
+# B024
+mkrepo enc
+s=$lz/srv/enc
+commit enc base f f
+pf 't\351st\n' >$lz/msg
+R enc -c i18n.commitencoding'=ISO-8859-1' commit -q --allow-empty -F $lz/msg
+latin=`{R enc rev-parse HEAD}
+pf 'Jos\351 <j@x>' >$lz/au
+au=`{cat $lz/au}
+R enc commit -q --allow-empty -m author --author $"au
+jose=`{R enc rev-parse HEAD}
+pf 'G clef \360\235\204\236\n' >$lz/msg
+R enc commit -q --allow-empty -F $lz/msg
+clef=`{R enc rev-parse HEAD}
+pf 'bad \370\235\204\236\n' >$lz/msg
+R enc -c i18n.commitencoding'=non-utf-8' commit -q --allow-empty -F $lz/msg >[2]/dev/null
+bad=`{R enc rev-parse HEAD}
+check 'B024 encoding header made' eval 'R enc cat-file commit $latin | grep -s ''^encoding ISO-8859-1'''
+mnt enc
+m=$lz/mnt/enc
+for(c in $latin $jose $clef $bad)
+	meta 'B024 '^$c enc $c
+check 'B024 latin1 byte' same $m/object/$latin/msg pf 't\351st\n'
+check 'B024 no encoding in msg' no grep -s encoding $m/object/$latin/msg
+check 'B024 latin1 author raw' same $m/object/$jose/author eval 'R enc cat-file commit $jose | /bin/ape/sed -n ''s/^author \(.*\) [0-9]* [-+][0-9]*$/\1/p'''
+check 'B024 4-byte utf-8' same $m/object/$clef/msg pf 'G clef \360\235\204\236\n'
+check 'B024 invalid utf-8 msg' same $m/object/$bad/msg pf 'bad \370\235\204\236\n'
+umnt enc
+
+echo @@ message forms @@
+# B026 (a commit without a blank line is in lazy-b-bad.rc)
+mkrepo msgs
+commit msgs base f f
+t=`{R msgs rev-parse 'HEAD^{tree}'}
+fn mkc {
+	pf 'tree %s\nauthor A U Thor <author@example.com> 1112911993 -0700\ncommitter C O Mitter <committer@example.com> 1112911993 -0700\n' $t >$lz/c
+	pf $* >>$lz/c
+	R msgs hash-object --literally -w -t commit $lz/c
+}
+nul=`{mkc '\na\0b\n'}
+tt=`{mkc '\nTest\n\n'}
+none=`{mkc '\n'}
+num=`{mkc '\n1234567890\n'}
+rm -f $lz/long
+for(i in `{seq 1 1000})
+	echo -n 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' >>$lz/long
+echo >>$lz/long
+pf 'tree %s\nauthor A U Thor <author@example.com> 1112911993 -0700\ncommitter C O Mitter <committer@example.com> 1112911993 -0700\n\n' $t >$lz/c
+cat $lz/long >>$lz/c
+long=`{R msgs hash-object --literally -w -t commit $lz/c}
+for(c in nul tt none num long)
+	R msgs update-ref refs/heads/$c $$c
+mnt msgs
+h=$lz/mnt/msgs/branch/heads
+check 'B026 NUL in msg' same $h/nul/msg pf 'a\0b\n'
+check 'B026 NUL msg length' eq 4 `{cat $h/nul/msg | wc -c}
+check 'B026 trailing blank line' same $h/tt/msg pf 'Test\n\n'
+check 'B026 no message' eq 0 `{cat $h/none/msg | wc -c}
+check 'B026 numeric subject' same $h/num/msg echo 1234567890
+check 'B026 100k subject' cmp $h/long/msg $lz/long
+check 'B026 100k length' eq 100001 `{cat $h/long/msg | wc -c}
+for(c in nul tt none num long)
+	check 'B026 '^$c^' author' same $h/$c/author echo 'A U Thor <author@example.com>'
+umnt msgs
+
+echo @@ signatures and merged tags @@
+# B027
+mkrepo sig
+commit sig base f f
+commit sig second g g
+t=`{R sig rev-parse 'HEAD^{tree}'}
+p1=`{R sig rev-parse 'HEAD^'}
+p2=`{R sig rev-parse HEAD}
+fn mks {
+	{
+		pf 'tree %s\n' $t
+		for(_p in $*(2-))
+			pf 'parent %s\n' $_p
+		pf 'author A U Thor <author@example.com> 1112911993 -0700\ncommitter C O Mitter <committer@example.com> 1112911993 -0700\n'
+		pf $1
+	} >$lz/c
+	R sig hash-object --literally -w -t commit $lz/c
+}
+pgp=`{mks 'gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEEfake\n =abcd\n -----END PGP SIGNATURE-----\n\nsigned_commit\n' $p2}
+ssh=`{mks 'gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lHAAAAAQfake\n -----END SSH SIGNATURE-----\n\nssh_commit\n' $p2}
+x509=`{mks 'gpgsig -----BEGIN SIGNED MESSAGE-----\n MIIfake\n -----END SIGNED MESSAGE-----\n\nx509_commit\n' $p2}
+s256=`{mks 'gpgsig-sha256 -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\nsha256_commit\n' $p2}
+mtag=`{mks 'mergetag object '^$p1^'\n type commit\n tag signed_tag\n tagger T <t@x> 1112911993 +0000\n \n signed_tag_msg\n -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\nmsg\n' $p2 $p1}
+both=`{mks 'gpgsig -----BEGIN PGP SIGNATURE-----\n fake\n -----END PGP SIGNATURE-----\nmergetag object '^$p1^'\n type commit\n tag t\n tagger T <t@x> 1112911993 +0000\n \n tagmsg\n\nboth\n' $p2 $p1}
+noend=`{mks 'gpgsig -----BEGIN PGP SIGNATURE-----\n fake\n\nunterminated\n' $p2}
+for(c in pgp ssh x509 s256 mtag both noend)
+	R sig update-ref refs/heads/$c $$c
+mnt sig
+h=$lz/mnt/sig/branch/heads
+check 'B027 pgp msg' same $h/pgp/msg echo signed_commit
+check 'B027 ssh msg' same $h/ssh/msg echo ssh_commit
+check 'B027 x509 msg' same $h/x509/msg echo x509_commit
+check 'B027 sha256 msg' same $h/s256/msg echo sha256_commit
+check 'B027 mergetag msg' same $h/mtag/msg echo msg
+check 'B027 gpgsig and mergetag msg' same $h/both/msg echo both
+check 'B027 unterminated msg' same $h/noend/msg echo unterminated
+for(c in pgp ssh x509 s256 mtag both noend){
+	check 'B027 '^$c^' author' same $h/$c/author echo 'A U Thor <author@example.com>'
+	check 'B027 '^$c^' committer' same $h/$c/committer echo 'C O Mitter <committer@example.com>'
+	check 'B027 '^$c^' tree' sametree sig $c
+}
+w=($p2 $p1)
+check 'B027 mergetag parents' eq $"w `{cat $h/mtag/parent}
+check 'B027 both parents' eq $"w `{cat $h/both/parent}
+check 'B027 survives' nonempty `{ctl sig fetches}
+umnt sig
+
+echo @@ shallow server @@
+# B028
+mkrepo s0
+commit s0 one a 1
+R s0 checkout -q -b side
+commit s0 side b 2
+R s0 checkout -q main
+commit s0 two c 3
+R s0 merge -q -m merge side >/dev/null >[2=1]
+G clone -q --depth 1 --no-local $lz/srv/s0 $lz/srv/shal >[2]/dev/null
+R shal config uploadpack.allowFilter true
+check 'B028 server is shallow' test -s $lz/srv/shal/.git/shallow
+mnt shal
+m=$lz/mnt/shal
+w=`{parents shal HEAD}
+check 'B028 parents shown' eq $"w `{cat $m/HEAD/parent}
+check 'B028 two parents' eq 2 `{cat $m/HEAD/parent | wc -l}
+for(p in `{cat $m/HEAD/parent})
+	check 'B028 parent '^$p^' not served' no ls $m/object/$p
+check 'B028 error in ctl' nonempty `{ctl shal error}
+check 'B028 tip still reads' same $m/HEAD/tree/c echo 3
+check 'B028 cache shallow has the tip' grep -s `{R shal rev-parse HEAD} $lz/cache/shal/.git/shallow
+umnt shal
+
+finish

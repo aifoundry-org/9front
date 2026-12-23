@@ -1,0 +1,181 @@
+#!/bin/rc
+# git/fs -r: refs (scenarios B029-B034)
+
+. ./lazyutil.rc
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# names dir: the names in a directory, sorted
+fn names {
+	ls -Q $1 | sed 's,.*/,,'
+}
+
+echo @@ odd branch names, refs not mirrored @@
+# B030
+mkrepo odd
+commit odd base f base
+for(b in 1 2 3 4 L more-L _2 _21){
+	R odd checkout -q -b $b main
+	commit odd $b f $b
+}
+R odd checkout -q main
+commit odd second f second
+commit odd third f third
+R odd update-ref refs/prefetch/fake HEAD
+R odd update-ref refs/remotes/o/main 'HEAD~1'
+R odd update-ref refs/rebase-merge/x HEAD
+R odd update-ref refs/bundle/x HEAD
+echo dirty >$lz/srv/odd/f
+R odd stash -q
+R odd replace 'HEAD~1' 'HEAD~2'
+R odd notes add -m n
+mnt odd
+m=$lz/mnt/odd
+w=`{R odd for-each-ref --format'=%(refname:strip=2)' refs/heads}
+check 'B030 heads as git''s' eq $"w `{names $m/branch/heads}
+check 'B030 only heads and tags' eq 'heads tags' `{names $m/branch}
+check 'B030 numeric branch' same $m/branch/heads/1/msg echo 1
+check 'B030 underscore branch' same $m/branch/heads/_21/tree/f echo _21
+check 'B030 more-L' same $m/branch/heads/more-L/tree/f echo more-L
+p=`{cat $m/HEAD/parent}
+check 'B030 parent is the real one' eq `{G -C $lz/srv/odd --no-replace-objects rev-parse 'HEAD~1'} $p
+check 'B030 replacement ignored' same $m/object/$p/msg echo second
+check 'B030 replaced tree ignored' same $m/object/$p/tree/f echo second
+check 'B030 no replace refs in cache' no test -e $lz/cache/odd/.git/refs/replace
+check 'B030 no stash in cache' no test -e $lz/cache/odd/.git/refs/stash
+check 'B030 no notes in cache' no test -e $lz/cache/odd/.git/refs/notes
+umnt odd
+
+echo @@ empty repository @@
+# B031
+mkrepo void
+mnt void
+m=$lz/mnt/void
+check 'B031 ctl' nonempty `{ctl void fetches}
+check 'B031 no fetch' eq 0 `{fetches void}
+check 'B031 HEAD empty' eq '' `{ls $m/HEAD >[2]/dev/null}
+check 'B031 HEAD reads empty' eq 0 `{cat $m/HEAD | wc -c}
+check 'B031 no branches' eq '' `{ls $m/branch/heads}
+check 'B031 no tags' eq '' `{ls $m/branch/tags}
+commit void first f first
+echo fetch >$m/ctl
+check 'B031 first commit appears' same $m/HEAD/tree/f echo first
+umnt void
+
+echo @@ unborn HEAD @@
+# B031
+mkrepo unb
+commit unb base f base
+R unb symbolic-ref HEAD refs/heads/unborn
+mnt unb
+m=$lz/mnt/unb
+check 'B031 ctl with unborn' nonempty `{ctl unb fetches}
+check 'B031 unborn HEAD empty' eq '' `{ls $m/HEAD >[2]/dev/null}
+check 'B031 main listed' eq main `{names $m/branch/heads}
+check 'B031 main usable' same $m/branch/heads/main/tree/f echo base
+check 'B031 main as git' sametree unb main
+check 'B031 ctl branch is unborn' eq heads/unborn `{ctl unb branch}
+umnt unb
+
+echo @@ detached HEAD @@
+# B032
+mkrepo det
+commit det base f base
+R det checkout -q --detach
+commit det detached
+mnt det
+m=$lz/mnt/det
+check 'B032 HEAD hash' eq `{R det rev-parse HEAD} `{cat $m/HEAD/hash}
+check 'B032 HEAD msg' same $m/HEAD/msg echo detached
+check 'B032 main is not HEAD' eq `{R det rev-parse main} `{cat $m/branch/heads/main/hash}
+check 'B032 ctl branch line' eval 'grep -s ''^branch'' $lz/mnt/det/ctl'
+check 'B032 cache HEAD detached' eq `{R det rev-parse HEAD} `{cat $lz/cache/det/.git/HEAD}
+umnt det
+
+echo @@ remote rewritten @@
+# B033
+mkrepo rw
+commit rw A f same g old
+R rw tag -a -m t1 tag1
+R rw tag -a -m t2 keep
+mnt rw
+m=$lz/mnt/rw
+old=`{cat $m/HEAD/hash}
+check 'B033 read before' same $m/HEAD/tree/f echo same
+echo new >$lz/srv/rw/g
+R rw commit -q -a --amend -m shorter
+R rw tag -d tag1 >/dev/null
+R rw tag -a -m t3 tag3
+check 'B033 old until fetch' eq $old `{cat $m/HEAD/hash}
+echo fetch >$m/ctl
+check 'B033 new head' eq `{R rw rev-parse HEAD} `{cat $m/HEAD/hash}
+check 'B033 new msg' same $m/HEAD/msg echo shorter
+check 'B033 tags' eq 'keep tag3' `{names $m/branch/tags}
+check 'B033 tag3 is the new commit' eq `{R rw rev-parse HEAD} `{cat $m/branch/tags/tag3/hash}
+check 'B033 keep is the old commit' eq $old `{cat $m/branch/tags/keep/hash}
+f=`{fetches rw}
+check 'B033 unchanged file' same $m/HEAD/tree/f echo same
+check 'B033 at no cost' eq $f `{fetches rw}
+check 'B033 changed file' same $m/HEAD/tree/g echo new
+umnt rw
+R rw reflog expire --expire'=now' --all
+R rw tag -d keep >/dev/null
+R rw gc -q --prune'=now'
+check 'B033 old gone from server' no R rw cat-file -e $old
+mnt rw
+check 'B033 old commit from the cache' same $m/object/$old/msg echo A
+check 'B033 old file from the cache' same $m/object/$old/tree/f echo same
+check 'B033 keep gone' eq tag3 `{names $m/branch/tags}
+umnt rw
+
+echo @@ abbreviated names @@
+# B034
+mkrepo abbr
+commit abbr 4827 foo 4827
+commit abbr 11742 foo 11742
+check 'B034 blobs share 51d2738' eq '51d2738463ea4ca66f8691c91e33ce64b7d41bb1 51d2738efb4ad8a1e40bed839ab8e116f0a15e47' `{R abbr rev-parse 'HEAD~1:foo' 'HEAD:foo'}
+mnt abbr
+m=$lz/mnt/abbr
+check 'B034 full name' same $m/object/51d2738463ea4ca66f8691c91e33ce64b7d41bb1 echo 4827
+f=`{fetches abbr}
+check 'B034 7 hex' no cat $m/object/51d2738
+check 'B034 8 hex' no cat $m/object/51d2738e
+check 'B034 39 hex' no cat $m/object/51d2738efb4ad8a1e40bed839ab8e116f0a15e4
+check 'B034 41 hex' no cat $m/object/51d2738efb4ad8a1e40bed839ab8e116f0a15e477
+check 'B034 not hex' no cat $m/object/zzzz
+check 'B034 upper case' same $m/object/51D2738EFB4AD8A1E40BED839AB8E116F0A15E47 echo 11742
+check 'B034 no fetch for bad names' eq `{plus $f 1} `{fetches abbr}
+umnt abbr
+
+echo @@ tag chains @@
+# B029
+mkrepo tags
+commit tags base greeting 'Hello, world!'
+R tags tag lightweight
+R tags tag -m a annotated
+R tags tag -m d0 double-0
+R tags -c advice.nestedTag'=false' tag -m d1 double-1 double-0
+R tags tag -a -m tag1 tag1
+R tags -c advice.nestedTag'=false' tag -a -m tag2 tag2 tag1
+R tags tag -d tag1 >/dev/null
+R tags tag -m 'the blob' greeting `{R tags rev-parse HEAD:greeting}
+R tags tag -m tree treetag 'HEAD^{tree}'
+mnt tags
+m=$lz/mnt/tags
+c=`{R tags rev-parse HEAD}
+check 'B029 tags listed' eq 'annotated double-0 double-1 greeting lightweight tag2 treetag' `{names $m/branch/tags}
+for(t in lightweight annotated double-0 double-1 tag2)
+	check 'B029 '^$t^' peeled' eq $c `{cat $m/branch/tags/$t/hash}
+check 'B029 double tag tree' sametree tags double-1
+check 'B029 tag of a tag of a deleted tag' same $m/branch/tags/tag2/tree/greeting echo 'Hello, world!'
+check 'B029 tag object' eq '' `{cat $m/object/`{R tags rev-parse tag2} >/dev/null}
+check 'B029 survives' nonempty `{ctl tags fetches}
+check 'B029 tag of a blob' same $m/branch/tags/greeting echo 'Hello, world!'
+check 'B029 survives blob tag' nonempty `{ctl tags fetches}
+check 'B029 tag of a tree' eq greeting `{names $m/branch/tags/treetag}
+check 'B029 survives tree tag' nonempty `{ctl tags fetches}
+umnt tags
+
+finish

@@ -1,0 +1,387 @@
+#!/bin/rc
+# git/fs -r: refs (scenarios A045-A059)
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+# refok name ref mntpath: the commit dir at mntpath is what ref peels to
+fn refok {
+	eq `{R $1 rev-parse $2^'^{commit}'} `{cat $3/hash}
+}
+
+# names dir: the names in dir
+fn names {
+	ls -Q $1 | sed 's,.*/,,'
+}
+
+echo @@ A045 branch names with slashes and odd characters @@
+mkrepo s45
+commit s45 one f one
+c1=`{R s45 rev-parse HEAD}
+commit s45 two f two
+for(b in a/b/c m/m -dash 100% `{bytes '\303\274n\303\257c\303\266d\303\251'} `{bytes '\356\220\277'} z)
+	R s45 update-ref refs/heads/$b $c1
+R s45 pack-refs --all
+R s45 update-ref refs/heads/a/b/d HEAD
+mnt s45
+m=$lz/mnt/s45/branch/heads
+for(r in `{R s45 for-each-ref --format'=%(refname)' refs/heads/}){
+	b=`{echo $r | sed 's,^refs/heads/,,'}
+	check 'A045 '^$b refok s45 $r $m/$b
+}
+names $m | sort >$lz/got
+check 'A045 top level' same $lz/got eval 'R s45 for-each-ref --format''=%(refname)'' refs/heads/ | sed ''s,^refs/heads/,,; s,/.*,,'' | sort -u'
+check 'A045 a/b is a dir of refs' eq 'c d' `{names $m/a/b}
+check 'A045 a/b is not a commit' no test -f $m/a/b/hash
+check 'A045 stat of a branch is a dir' test -d $m/main
+check 'A045 stat of a branch is a dir as listed' eq d `{ls -ld $m/main | awk '{ print substr($1, 1, 1) }'}
+check 'A045 m holds m' eq m `{names $m/m}
+G -C $lz/cache/s45 for-each-ref --format'=%(refname) %(objectname)' refs/heads/ | sort >$lz/got
+check 'A045 the cache agrees' same $lz/got eval 'R s45 for-each-ref --format''=%(refname) %(objectname)'' refs/heads/ | sort'
+umnt s45
+
+echo @@ A046 very long ref names @@
+mkrepo s46
+commit s46 one f one
+c=`{R s46 rev-parse HEAD}
+long=0123456789abcdef
+long=$long/$long/$long/$long
+long=$long/$long/$long/$long
+R s46 update-ref refs/heads/$long $c
+R s46 symbolic-ref HEAD refs/heads/$long
+mnt s46
+m=$lz/mnt/s46
+check 'A046 271 bytes' eq 271 `{echo -n $long | wc -c}
+check 'A046 long branch' eq $c `{cat $m/branch/heads/$long/hash}
+check 'A046 HEAD to it' eq $c `{cat $m/HEAD/hash}
+check 'A046 git agrees' eq $c `{G -C $lz/cache/s46 rev-parse HEAD}
+check 'A046 alive' alive s46
+long=$long/$long
+if(R s46 update-ref refs/heads/$long $c >[2]/dev/null){
+	echo fetch >$m/ctl
+	check 'A046 543 bytes' eq $c `{cat $m/branch/heads/$long/hash}
+}
+if not
+	echo skipped A046 543 bytes: git-scm cannot write the ref here
+check 'A046 alive after' alive s46
+umnt s46
+
+echo @@ A047 refs/heads/HEAD @@
+mkrepo s47
+commit s47 one f one
+commit s47 two f two
+R s47 update-ref refs/heads/HEAD 'HEAD^'
+mnt s47
+m=$lz/mnt/s47
+check 'A047 HEAD' eq `{R s47 rev-parse main} `{cat $m/HEAD/hash}
+check 'A047 branch named HEAD' eq `{R s47 rev-parse refs/heads/HEAD} `{cat $m/branch/heads/HEAD/hash}
+check 'A047 git reads the cache HEAD' eq `{R s47 rev-parse main} `{G -C $lz/cache/s47 rev-parse HEAD}
+umnt s47
+
+echo @@ A048 branch named like a hash, branch and tag alike @@
+mkrepo s48
+commit s48 one f one
+commit s48 two f two
+REF=`{R s48 rev-parse HEAD}
+E=`{R s48 commit-tree `{R s48 mktree </dev/null} </dev/null}
+R s48 update-ref refs/heads/$REF $E
+R s48 branch foo 'HEAD^'
+R s48 tag foo HEAD
+mnt s48
+m=$lz/mnt/s48
+check 'A048 branch named as a hash' eq $E `{cat $m/branch/heads/$REF/hash}
+check 'A048 the object of the hash' eq $REF `{cat $m/object/$REF/hash}
+check 'A048 branch foo' eq `{R s48 rev-parse 'HEAD^'} `{cat $m/branch/heads/foo/hash}
+check 'A048 tag foo' eq $REF `{cat $m/branch/tags/foo/hash}
+umnt s48
+
+echo @@ A049 annotated tags of all kinds @@
+mkrepo s49
+commit s49 one f one d/g g
+R s49 tag light
+R s49 tag -a -m ann ann
+R s49 tag -a -m tree tagtree 'HEAD^{tree}'
+R s49 tag -a -m blob tagblob HEAD:f
+R s49 tag -a -m tagtag tagtag ann >[2]/dev/null
+R s49 pack-refs --all
+R s49 tag -a -m d0 deep0
+for(i in `{seq 1 20})
+	R s49 tag -a -m d$i deep$i deep`{echo $i - 1 | hoc} >[2]/dev/null
+c=`{R s49 rev-parse HEAD}
+t=`{{echo object $c; echo type commit; echo tag emptybody; echo tagger T '<t@x>' 0 +0000} | R s49 mktag}
+R s49 update-ref refs/tags/emptybody $t
+mnt s49
+m=$lz/mnt/s49/branch/tags
+R s49 tag -l >$lz/want
+names $m | sort >$lz/got
+check 'A049 all tags' cmp $lz/want $lz/got
+for(t in light ann tagtag deep15 emptybody)
+	check 'A049 '^$t refok s49 $t $m/$t
+check 'A049 deep20 peels to the commit' refok s49 deep20 $m/deep20
+check 'A049 tag of a tree' eq 'd f' `{names $m/tagtree}
+check 'A049 tag of a tree: file' same $m/tagtree/d/g echo g
+check 'A049 tag of a blob' same $m/tagblob echo one
+check 'A049 raw tag object' same $lz/mnt/s49/object/`{R s49 rev-parse ann} R s49 cat-file tag ann
+check 'A049 raw tag is a file' test -f $lz/mnt/s49/object/`{R s49 rev-parse ann}
+commit s49 two f two
+R s49 tag -a -m ann2 ann2
+f0=`{fetches s49}
+echo fetch >$lz/mnt/s49/ctl
+check 'A049 new tag' refok s49 ann2 $m/ann2
+check 'A049 new tag is one fetch' eq `{echo $f0 + 1 | hoc} `{fetches s49}
+check 'A049 alive' alive s49
+umnt s49
+
+echo @@ A050 broken tags @@
+# taggy name content: a repository with a tag object of that content
+fn taggy {
+	mkrepo $1
+	commit $1 one f one
+	_c=`{R $1 rev-parse HEAD}
+	_b=`{R $1 rev-parse HEAD:f}
+	_f=`{echo $2 | sed 's/COMMIT/'$_c'/; s/BLOB/'$_b'/'}
+	_t=`{bytes $"_f | lit $1 tag}
+	R $1 update-ref refs/tags/bad $_t
+	mnt $1 >[2]/dev/null
+	check 'A050 '^$1^' alive' alive $1
+	cat $lz/mnt/$1/branch/tags/bad/hash >/dev/null >[2]/dev/null
+	ls $lz/mnt/$1/branch/tags/bad >/dev/null >[2]/dev/null
+	check 'A050 '^$1^' alive after' alive $1
+	check 'A050 '^$1^' good branch' same $lz/mnt/$1/branch/heads/main/tree/f echo one
+}
+taggy tnoobj 'object deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\ntype commit\ntag bad\ntagger T <t@x> 0 +0000\n\nmsg\n'
+umnt tnoobj
+taggy ttype 'object BLOB\ntype commit\ntag bad\ntagger T <t@x> 0 +0000\n\nmsg\n'
+# upload-pack cannot pack the tag (it says the object is a commit, not
+# a blob), so the bad tag may be missing, but not the good branch
+umnt ttype
+taggy tnotagger 'object COMMIT\ntype commit\ntag wrong name format\n\nmsg\n'
+check 'A050 tnotagger: commit' refok tnotagger bad $lz/mnt/tnotagger/branch/tags/bad
+umnt tnotagger
+taggy tnul 'object COMMIT\ntype commit\ntag bad\0nul\ntagger T <t@x> 0 +0000\n\nmsg\n'
+check 'A050 tnul: commit' refok tnul bad $lz/mnt/tnul/branch/tags/bad
+umnt tnul
+
+echo @@ A051 HEAD variants @@
+mkrepo s51
+commit s51 c1 f 1
+commit s51 c2 f 2
+commit s51 c3 f 3
+R s51 branch dev 'HEAD~2'
+R s51 update-ref refs/funny/place HEAD
+R s51 symbolic-ref refs/heads/alias refs/heads/main
+# headis variant ref: HEAD of the mount is ref, ctl and the cache agree
+fn variant {
+	rm -rf $lz/cache/$1
+	mntas $1 s51
+	check 'A051 '^$1^' HEAD' eq `{R s51 rev-parse $2} `{cat $lz/mnt/$1/HEAD/hash}
+	check 'A051 '^$1^' git reads the cache HEAD' eq `{R s51 rev-parse $2} `{C $1 rev-parse HEAD}
+}
+R s51 symbolic-ref HEAD refs/heads/dev
+variant hdev dev
+check 'A051 hdev ctl' eq heads/dev `{ctl hdev branch}
+umnt hdev
+R s51 checkout -q --detach 'main~2'
+variant hdetached 'main~2'
+check 'A051 hdetached ctl' eq `{R s51 rev-parse 'main~2'} `{ctl hdetached branch}
+umnt hdetached
+R s51 symbolic-ref HEAD refs/heads/alias
+variant halias main
+check 'A051 halias alias branch' eq `{R s51 rev-parse main} `{cat $lz/mnt/halias/branch/heads/alias/hash}
+umnt halias
+R s51 symbolic-ref HEAD refs/funny/place
+variant hfunny refs/funny/place
+check 'A051 hfunny alive' alive hfunny
+umnt hfunny
+R s51 symbolic-ref HEAD refs/heads/main
+
+echo @@ A052 empty and unborn repositories @@
+mkrepo s52
+mnt s52 >[2]/dev/null
+m=$lz/mnt/s52
+check 'A052 empty: mounted' alive s52
+check 'A052 empty: HEAD empty' eq '' `{ls $m/HEAD >[2]/dev/null}
+check 'A052 empty: no branches' eq '' `{ls $m/branch/heads}
+check 'A052 empty: no fetches' eq 0 `{fetches s52}
+check 'A052 empty: no error' eq '' `{ctl s52 error}
+commit s52 first f first
+echo fetch >$m/ctl
+check 'A052 empty: after a commit' same $m/HEAD/msg echo first
+check 'A052 empty: branch' eq main `{names $m/branch/heads}
+umnt s52
+mkrepo s52b
+R s52b commit -q --allow-empty -m x
+R s52b branch other
+R s52b symbolic-ref HEAD refs/heads/unborn
+mnt s52b >[2]/dev/null
+m=$lz/mnt/s52b
+check 'A052 unborn: HEAD empty' eq '' `{ls $m/HEAD >[2]/dev/null}
+check 'A052 unborn: other' same $m/branch/heads/other/msg echo x
+check 'A052 unborn: ctl' eq heads/unborn `{ctl s52b branch}
+R s52b symbolic-ref HEAD refs/heads/main
+echo fetch >$m/ctl
+check 'A052 born again' same $m/HEAD/msg echo x
+umnt s52b
+
+echo @@ A054 other refs are not mirrored @@
+mkrepo s54
+commit s54 one f one
+commit s54 two f two
+R s54 tag -a -m out outtag
+R s54 update-ref refs/outside/foo `{R s54 rev-parse outtag}
+R s54 update-ref -d refs/tags/outtag
+R s54 notes add -m note HEAD
+R s54 update-ref refs/remotes/origin/x 'HEAD^'
+R s54 update-ref refs/pull/1/head 'HEAD^'
+echo dirty >$lz/srv/s54/f
+R s54 stash -q
+cp $lz/srv/s54/.git/HEAD $lz/srv/s54/.git/FETCH_HEAD
+R s54 rev-parse HEAD >$lz/srv/s54/.git/ORIG_HEAD
+mnt s54
+m=$lz/mnt/s54
+check 'A054 branch has heads and tags' eq 'heads tags' `{names $m/branch}
+check 'A054 heads' eq main `{names $m/branch/heads}
+check 'A054 tags' eq '' `{names $m/branch/tags}
+check 'A054 cache refs' eq 'heads tags' `{ls $lz/cache/s54/.git/refs | sed 's,.*/,,'}
+check 'A054 notes by hash' eval 'ls $m/object/`{R s54 rev-parse refs/notes/commits} >/dev/null'
+check 'A054 stash by hash' eval 'test -d $m/object/`{R s54 rev-parse refs/stash}^/tree'
+umnt s54
+
+echo @@ A055 server ref storage @@
+mkrepo s55
+commit s55 c1 f 1
+R s55 tag -a -m v1 v1
+R s55 pack-refs --all
+commit s55 c2 f 2
+mnt s55
+check 'A055 loose over stale packed' eq `{R s55 rev-parse main} `{cat $lz/mnt/s55/branch/heads/main/hash}
+umnt s55
+mkrepo s55b
+commit s55b c1 f 1
+R s55b tag -a -m v1 v1
+c=`{R s55b rev-parse main}
+t=`{R s55b rev-parse v1}
+{echo '# pack-refs with: peeled '; echo $c refs/heads/main; echo $t refs/tags/v1; echo '^'^$c} >$lz/srv/s55b/.git/packed-refs
+rm -f $lz/srv/s55b/.git/refs/heads/main $lz/srv/s55b/.git/refs/tags/v1
+mnt s55b
+check 'A055 old packed-refs: main' eq $c `{cat $lz/mnt/s55b/branch/heads/main/hash}
+check 'A055 old packed-refs: tag peeled' eq $c `{cat $lz/mnt/s55b/branch/tags/v1/hash}
+umnt s55b
+if(G init -q --ref-format'=reftable' -b main $lz/srv/s55c >[2]/dev/null){
+	R s55c config uploadpack.allowFilter true
+	commit s55c m1 f m1
+	R s55c tag -a -m m1 m1
+	mnt s55c
+	check 'A055 reftable: HEAD' eq `{R s55c rev-parse HEAD} `{cat $lz/mnt/s55c/HEAD/hash}
+	check 'A055 reftable: main' eq `{R s55c rev-parse main} `{cat $lz/mnt/s55c/branch/heads/main/hash}
+	check 'A055 reftable: tag' eq `{R s55c rev-parse main} `{cat $lz/mnt/s55c/branch/tags/m1/hash}
+	umnt s55c
+}
+if not
+	echo skipped A055 reftable: git-scm cannot make one
+
+echo @@ A056 refs to trees, blobs, nothing @@
+mkrepo s56
+commit s56 one f one d/g g
+echo `{R s56 rev-parse 'HEAD^{tree}'} >$lz/srv/s56/.git/refs/heads/invalid
+echo `{R s56 rev-parse HEAD:f} >$lz/srv/s56/.git/refs/heads/blobref
+mnt s56 >[2]/dev/null
+m=$lz/mnt/s56/branch/heads
+check 'A056 alive' alive s56
+check 'A056 ref to a tree is a dir' eq 'd f' `{names $m/invalid}
+check 'A056 ref to a tree: file' same $m/invalid/f echo one
+check 'A056 ref to a blob' same $m/blobref echo one
+check 'A056 main' same $m/main/tree/f echo one
+umnt s56
+mkrepo s56b
+commit s56b one f one
+echo deadbeefdeadbeefdeadbeefdeadbeefdeadbeef >$lz/srv/s56b/.git/refs/tags/dangling
+mnt s56b >[2]/dev/null
+m=$lz/mnt/s56b/branch
+check 'A056 dangling: alive' alive s56b
+# upload-pack advertises the dangling tag; listing it is fine, but it
+# must not be readable as anything
+w=`{G ls-remote $lz/srv/s56b 'refs/tags/*' | sed 's,.*refs/tags/,,'}
+check 'A056 dangling: listed as upload-pack shows' eq $"w `{names $m/tags}
+check 'A056 dangling: not readable' no cat $m/tags/dangling/hash
+check 'A056 dangling: main' same $m/heads/main/tree/f echo one
+umnt s56b
+
+echo @@ A057 remote changes @@
+mkrepo s57
+commit s57 c1 f 1
+R s57 tag v1
+commit s57 c2 f 2
+R s57 branch gone
+R s57 checkout -q -b force
+commit s57 old u unique
+R s57 checkout -q main
+c2=`{R s57 rev-parse main}
+old=`{R s57 rev-parse force}
+mnt s57
+m=$lz/mnt/s57
+check 'A057 main' same $m/branch/heads/main/tree/f echo 2
+f0=`{fetches s57}
+commit s57 c3 f 3
+R s57 update-ref refs/heads/force `{echo new | R s57 commit-tree 'main~2^{tree}' -p 'main~2'}
+R s57 branch -q -D gone
+R s57 tag v2
+R s57 tag -f v1 $c2 >/dev/null
+check 'A057 old main before fetch' eq $c2 `{cat $m/branch/heads/main/hash}
+check 'A057 gone before fetch' test -f $m/branch/heads/gone/hash
+check 'A057 no fetch before' eq $f0 `{fetches s57}
+echo fetch >$m/ctl
+check 'A057 main moved' refok s57 main $m/branch/heads/main
+check 'A057 force pushed' refok s57 force $m/branch/heads/force
+check 'A057 gone' no test -f $m/branch/heads/gone/hash
+check 'A057 gone from the listing' no eval 'names $m/branch/heads | grep -s ''^gone$'''
+check 'A057 gone from the cache' no test -f $lz/cache/s57/.git/refs/heads/gone
+check 'A057 git agrees' no G -C $lz/cache/s57 rev-parse -q --verify refs/heads/gone
+check 'A057 v2' refok s57 v2 $m/branch/tags/v2
+check 'A057 v1 moved' refok s57 v1 $m/branch/tags/v1
+check 'A057 old commit by hash' same $m/object/$c2/tree/f echo 2
+R s57 reflog expire --expire'=now' --all
+R s57 gc -q --prune'=now'
+U=`{echo unique | G hash-object --stdin}
+check 'A057 old blob not cached' no C s57 cat-file -e $U
+check 'A057 server pruned it' no R s57 cat-file -e $U
+check 'A057 pruned blob fails' no cat $m/object/$old/tree/u
+check 'A057 alive' alive s57
+check 'A057 still reads' same $m/HEAD/tree/f echo 3
+umnt s57
+
+echo @@ A058 ref D/F transitions @@
+mkrepo s58
+commit s58 one f one
+R s58 branch j
+R s58 branch l/m
+mnt s58
+m=$lz/mnt/s58
+R s58 branch -q -D j
+R s58 branch j/k
+R s58 branch -q -D l/m
+R s58 branch l
+check 'A058 fetch' eval 'echo fetch >$m/ctl'
+check 'A058 heads' eq 'j l main' `{names $m/branch/heads}
+check 'A058 j/k' refok s58 j/k $m/branch/heads/j/k
+check 'A058 l' refok s58 l $m/branch/heads/l
+check 'A058 git agrees' eq 'refs/heads/j/k refs/heads/l refs/heads/main' `{G -C $lz/cache/s58 for-each-ref --format'=%(refname)' refs/heads/}
+umnt s58
+
+echo @@ A059 open files survive a refresh @@
+mkrepo s59
+commit s59 one f old
+mnt s59
+m=$lz/mnt/s59
+cat $m/branch/heads/main/tree/f >/dev/null
+{sleep 2; cat} <$m/branch/heads/main/tree/f >$lz/old &
+r=$apid
+sleep 1
+commit s59 two f new
+echo fetch >$m/ctl
+wait $r
+check 'A059 open file' same $lz/old echo old
+check 'A059 new walk' same $m/branch/heads/main/tree/f echo new
+umnt s59
+
+finish

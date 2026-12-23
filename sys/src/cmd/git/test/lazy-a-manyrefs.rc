@@ -1,0 +1,38 @@
+#!/bin/rc
+# git/fs -r: many refs (scenario A053)
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+echo @@ A053 many refs @@
+mkrepo s53
+awk 'BEGIN {
+	for(i = 1; i <= 100; i++)
+		printf "commit refs/heads/main\ncommitter C <c@x> %d +0000\ndata 2\nc\nM 100644 inline f\ndata 4\n%03d\n", 1000000 + i, i
+}' | R s53 fast-import --quiet
+R s53 rev-list main >$lz/commits
+awk '{ c[NR-1] = $1 } END {
+	for(i = 0; i < 5000; i++)
+		printf "create refs/tags/t/%05d %s\n", i, c[i % 100]
+	for(i = 0; i < 500; i++)
+		printf "create refs/heads/b/%04d %s\n", i, c[i % 100]
+}' $lz/commits | R s53 update-ref --stdin
+R s53 pack-refs --all
+t0=`{date -n}
+mnt s53
+t1=`{date -n}
+m=$lz/mnt/s53/branch
+t=`{echo $t1 - $t0 | hoc}
+echo mounted 5501 refs in $t s
+check 'A053 mount in under 60s' test $t -lt 60
+check 'A053 5000 tags' eq 5000 `{ls $m/tags/t | wc -l}
+check 'A053 500 branches' eq 500 `{ls $m/heads/b | wc -l}
+check 'A053 a tag' eq `{R s53 rev-parse t/04567} `{cat $m/tags/t/04567/hash}
+check 'A053 a branch' eq `{R s53 rev-parse b/0499} `{cat $m/heads/b/0499/hash}
+check 'A053 one fetch' eq 1 `{fetches s53}
+check 'A053 refresh' eval 'echo fetch >$lz/mnt/s53/ctl'
+check 'A053 refresh fetches nothing' eq 1 `{fetches s53}
+umnt s53
+rm -rf $lz/srv/s53 $lz/cache/s53
+
+finish

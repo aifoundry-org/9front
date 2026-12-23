@@ -1,0 +1,318 @@
+#!/bin/rc
+# git/fs -r: object types, modes, contents and names
+# (scenarios C001-C017 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+# mtimeof file: its mtime
+fn mtimeof {
+	mtime $1 | awk '{print $1}'
+}
+
+echo @@ contents @@
+# C001 C002: as git archive has it; the files are dated
+# like the commit, which git archive takes from the committer
+GIT_COMMITTER_DATE='1117231200 +0000'
+srv t
+mkdir -p $lz/srv/t/a/bin
+echo simple textfile >$lz/srv/t/a/a
+long=four^`{awk 'BEGIN { for(i = 0; i < 10; i++) printf "0123456789" }'}
+echo long filename >$lz/srv/t/a/$long
+dd -if /dev/random -bs 1000 -count 500 -of $lz/srv/t/a/bin/sh >[2]/dev/null
+echo -n 'A not substituted O' >$lz/srv/t/a/substfile2
+commit t x
+GIT_COMMITTER_DATE='1112911993 -0700'
+m=$lz/mnt/t
+mnt t
+t1=`{mtimeof $m/HEAD/tree/a/a}
+check 'C001 104-byte name' test -f $m/HEAD/tree/a/$long
+check 'C001 tree is git-scm''s' sametree t HEAD
+check 'C001 binary file' same $m/HEAD/tree/a/bin/sh R t cat-file blob HEAD:a/bin/sh
+check 'C001 sizes are cat-file -s' eq `{R t cat-file -s HEAD:a/bin/sh} `{ls -l $m/HEAD/tree/a/bin/sh | awk '{print $6}'}
+mkdir $lz/arch
+R t archive HEAD | @{cd $lz/arch && tar x}
+check 'C001 same as git archive' diff -r $lz/arch $m/HEAD/tree
+check 'C002 mtime is the committer''s, as git archive' eq 1117231200 $t1
+check 'C002 mtime the same once the file is read' eq $t1 `{mtimeof $m/HEAD/tree/a/a}
+check 'C002 directories too' eq $t1 `{mtimeof $m/HEAD/tree/a}
+umnt t
+
+# C003 C004
+srv e
+mkdir $lz/srv/e/00
+hex=(0 1 2 3 4 5 6 7 8 9 a b c d e f)
+for(a in $hex) for(b in $hex)
+	touch $lz/srv/e/00/$a$b
+commit e 256
+sub=`{R e rev-parse HEAD:00}
+{
+	for(c in $hex) for(d in $hex)
+		echo '040000 tree '^$sub^'	'^$c$d
+} >$lz/many.in
+many=`{R e mktree <$lz/many.in}
+R e update-ref refs/heads/many `{R e commit-tree -m many $many}
+m=$lz/mnt/e
+mnt e
+w0=`{ctl e wants}
+check 'C003 one fetch for the listing' delta e 1 ls -l $m/HEAD/tree/00
+check 'C003 the blob wanted once, not 256 times' eq 1 `{echo `{ctl e wants} - $w0 | hoc}
+check 'C003 256 entries' eq 256 `{ls $m/HEAD/tree/00 | wc -l}
+check 'C003 all empty' eq 0 `{cat $m/HEAD/tree/00/* | wc -c}
+check 'C003 reading them all fetches nothing' delta e 0 cat $m/HEAD/tree/00/00 $m/HEAD/tree/00/ff
+check 'C004 256 directories' eq 256 `{ls $m/branch/heads/many/tree | wc -l}
+check 'C004 65536 files below' eq 65793 `{du -a $m/branch/heads/many/tree | wc -l}
+check 'C004 the walk fetches nothing more' eq 2 `{fetches e}
+umnt e
+
+# C005
+srv b
+dd -if /dev/random -bs 1024 -count 2048 -of $lz/srv/b/big >[2]/dev/null
+commit b big
+dd -if /dev/random -bs 1024 -count 1536 -of $lz/srv/b/big >[2]/dev/null
+commit b big2
+m=$lz/mnt/b
+mnt b
+p=`{R b rev-parse HEAD~1}
+check 'C005 1.5 MB blob, one fetch' delta b 1 same $m/HEAD/tree/big R b cat-file blob HEAD:big
+check 'C005 2 MB blob of the parent, two fetches' delta b 2 same $m/object/$p/tree/big R b cat-file blob HEAD~1:big
+R b cat-file blob HEAD:big >$lz/big
+for(o in 0 1 100 190 191 192){
+	check 'C005 8192 bytes at block '^$o same <{ddq -if $m/HEAD/tree/big -bs 8192 -iseek $o -count 1} ddq -if $lz/big -bs 8192 -iseek $o -count 1
+}
+check 'C005 odd offset' same <{ddq -if $m/HEAD/tree/big -bs 1000 -iseek 1572 -count 1} ddq -if $lz/big -bs 1000 -iseek 1572 -count 1
+umnt b
+
+echo @@ modes and links @@
+# C007
+srv x
+echo echo hi >$lz/srv/x/x.sh
+chmod +x $lz/srv/x/x.sh
+echo plain >$lz/srv/x/p
+R x config core.fileMode true
+R x add -A
+R x update-index --chmod'=+x' x.sh
+R x commit -q -m modes
+blob=`{echo blob | R x hash-object -w --stdin}
+odd=`{echo '100664 blob '^$blob^'	a
+123456 blob '^$blob^'	foo
+100644 blob '^$blob^'	ok' | R x mktree}
+R x update-ref refs/heads/badmode `{R x commit-tree -m badmode $odd}
+m=$lz/mnt/x
+mnt x
+check 'C007 100755 is executable' test -x $m/HEAD/tree/x.sh
+check 'C007 100644 is not' no test -x $m/HEAD/tree/p
+check 'C007 tree with odd modes lists' eq 'a foo ok' `{ls $m/branch/heads/badmode/tree | sed 's,.*/,,'}
+check 'C007 100664 is a file' same $m/branch/heads/badmode/tree/a echo blob
+check 'C007 100664 is not executable' no test -x $m/branch/heads/badmode/tree/a
+check 'C007 123456 reads as a file or errs' orfail $m/branch/heads/badmode/tree/foo blob
+check 'C007 survives' alive x
+check 'C007 the other entries read' same $m/branch/heads/badmode/tree/ok echo blob
+umnt x
+
+# C008 C009: links are made in git's index, Plan 9 has none
+srv l
+mkdir -p $lz/srv/l/a
+echo simple textfile >$lz/srv/l/a/a
+R l add -A
+ln=`{echo -n a | R l hash-object -w --stdin}
+R l update-index --add --cacheinfo 120000,$ln,a/l1
+R l update-index --add --cacheinfo 120000,$ln,a/symlink_to_a
+R l commit -q -m links
+m=$lz/mnt/l
+mnt l
+check 'C008 link to a file in its directory' same $m/HEAD/tree/a/l1 echo simple textfile
+check 'C008 second link' same $m/HEAD/tree/a/symlink_to_a echo simple textfile
+check 'C008 listing' eq 'a l1 symlink_to_a' `{ls $m/HEAD/tree/a | sed 's,.*/,,'}
+check 'C008 at most two fetches for the links' atmost 3 `{fetches l}
+umnt l
+
+srv d
+dotgit=`{echo -n .git | R d hash-object -w --stdin}
+R d update-index --add --cacheinfo 120000,$dotgit,a
+R d commit -q -m symlink
+echo a- >$lz/srv/d/a-.t
+R d add a-.t
+R d commit -q -m a-
+R d rm -q --cached a
+mkdir -p $lz/srv/d/a/hooks
+echo evil >$lz/srv/d/a/hooks/post-checkout
+R d add -A
+R d commit -q -m post-checkout
+m=$lz/mnt/d
+mnt d
+old=$m/object/`{R d rev-parse HEAD~2}^/tree
+check 'C009 a is now a directory' same $m/HEAD/tree/a/hooks/post-checkout echo evil
+check 'C009 a and a-.t' eq 'a a-.t' `{ls $m/HEAD/tree | sed 's,.*/,,'}
+check 'C009 the link to .git is not a directory' no test -d $old/a
+check 'C009 nor the cache''s .git' orfail $old/a .git
+check 'C009 survives' alive d
+umnt d
+
+# C010
+srv s
+G init -q $lz/sub
+G -C $lz/sub commit -q --allow-empty -m sub
+echo a >$lz/srv/s/a
+echo b >$lz/srv/s/b
+echo '[submodule "c"]
+	path = c
+	url = ../sub' >$lz/srv/s/.gitmodules
+R s add -A
+sc=`{G -C $lz/sub rev-parse HEAD}
+R s update-index --add --cacheinfo 160000,$sc,c
+R s update-index --add --cacheinfo 160000,0123456789abcdef0123456789abcdef01234567,c2
+R s commit -q -m gitlinks
+m=$lz/mnt/s
+mnt s
+check 'C010 listing, one fetch' delta s 1 ls -l $m/HEAD/tree
+check 'C010 three files wanted, no gitlink' eq 4 `{ctl s wants}
+check 'C010 gitlinks are directories' test -d $m/HEAD/tree/c -a -d $m/HEAD/tree/c2
+check 'C010 empty ones' eq '' `{ls $m/HEAD/tree/c $m/HEAD/tree/c2}
+check 'C010 .gitmodules' same $m/HEAD/tree/.gitmodules R s cat-file blob HEAD:.gitmodules
+check 'C010 no fetch for them' eq 2 `{fetches s}
+umnt s
+
+# C011
+srv z
+R z commit -q --allow-empty -m foo
+empty=`{R z hash-object -t tree -w /dev/null}
+root=`{echo '040000 tree '^$empty^'	sub' | R z mktree}
+R z update-ref refs/heads/emptysub `{R z commit-tree -m sub $root}
+m=$lz/mnt/z
+mnt z
+check 'C011 empty root tree' isempty $m/HEAD/tree
+check 'C011 empty subtree' eq sub `{ls $m/branch/heads/emptysub/tree | sed 's,.*/,,'}
+check 'C011 is a directory' test -d $m/branch/heads/emptysub/tree/sub
+check 'C011 and empty' isempty $m/branch/heads/emptysub/tree/sub
+check 'C011 the empty tree object' isempty $m/object/4b825dc642cb6eb9a060e54bf8d69288fbee4904
+umnt z
+
+# C012
+srv o
+commit o one dir/file one dir/sub/f x top t
+commit o two dir/file two
+m=$lz/mnt/o
+mnt o
+tr=`{R o rev-parse HEAD~1:dir}
+bl=`{R o rev-parse HEAD~1:dir/file}
+cm=`{R o rev-parse HEAD~1}
+check 'C012 a tree is a directory, one fetch' delta o 1 test -d $m/object/$tr
+check 'C012 again, no fetch' delta o 0 test -d $m/object/$tr
+check 'C012 a blob is a file, one fetch' delta o 1 test -f $m/object/$bl
+check 'C012 and reads' same $m/object/$bl echo one
+check 'C012 a commit is a commit, one fetch' delta o 1 test -f $m/object/$cm/msg
+check 'C012 its message' same $m/object/$cm/msg echo one
+check 'C012 again, no fetch' delta o 0 cat $m/object/$cm/msg $m/object/$bl
+umnt o
+
+echo @@ names @@
+# C013
+srv n
+blob=`{echo foo | R n hash-object -w --stdin}
+awk -v 'b='$blob 'BEGIN {
+	for(k = 2; k <= 3; k++)
+		for(l = 10^k - 13; l <= 10^k - 9; l++){
+			s = ""
+			for(i = 0; i < l; i++)
+				s = s "a"
+			printf "100644 blob %s\t%s\n", b, s
+		}
+	printf "100644 blob %s\tok\n", b
+}' >$lz/long.in
+R n update-ref refs/heads/long `{R n commit-tree -m long `{R n mktree <$lz/long.in}}
+awk -v 'b='$blob 'BEGIN {
+	for(l = 9987; l <= 9991; l++){
+		s = ""
+		for(i = 0; i < l; i++)
+			s = s "a"
+		printf "100644 blob %s\t%s\n", b, s
+	}
+}' >>$lz/long.in
+R n update-ref refs/heads/longer `{R n commit-tree -m longer `{R n mktree <$lz/long.in}}
+R n commit -q --allow-empty -m main
+m=$lz/mnt/n
+mnt n
+ls $m/branch/heads/long/tree | sed 's,.*/,,' | awk '{print length($0)}' | sort -n >$lz/got
+check 'C013 names up to 991 bytes listed verbatim' eq '2 87 88 89 90 91 987 988 989 990 991' `{cat $lz/got}
+check 'C013 ok' same $m/branch/heads/long/tree/ok echo foo
+a991=`{awk 'BEGIN { for(i = 0; i < 991; i++) printf "a" }'}
+check 'C013 991-byte name' same $m/branch/heads/long/tree/$a991 echo foo
+ls $m/branch/heads/longer/tree >[2]/dev/null | sed 's,.*/,,' | awk '{print length($0)}' | sort -n >$lz/got
+check 'C013 9987-byte names listed or left out, never cut' oneof '2 87 88 89 90 91 987 988 989 990 991 9987 9988 9989 9990 9991' `{cat $lz/got}
+check 'C013 ok next to them' same $m/branch/heads/longer/tree/ok echo foo
+check 'C013 survives' alive n
+umnt n
+
+# C014
+srv r
+commit r long
+R r tag long
+commit r main
+ref240=`{awk 'BEGIN { z = "0000000000000000000000000000000000000000"; printf "%s/%s/%s/%s/%s/%s", z, z, z, z, z, z }'}
+ref1440=$ref240/$ref240/$ref240/$ref240/$ref240/$ref240
+R r update-ref refs/heads/$ref1440 long
+m=$lz/mnt/r
+quiet mnt r
+check 'C014 main still reads' same $m/branch/heads/main/msg echo main
+check 'C014 long ref reads, or is not there' orfail $m/branch/heads/$ref1440/msg long
+check 'C014 no ref cut short' oneof 'refs/heads/main refs/tags/long refs/heads/'^$ref1440 `{G -C $lz/cache/r for-each-ref --format'=%(refname)'}
+umnt r
+
+# C015
+srv f
+commit f x a/f x a- 1 a.b 2 a0 3 'a b' 4
+m=$lz/mnt/f
+mnt f
+check 'C015 walk a-, before any listing' same $m/HEAD/tree/a- echo 1
+check 'C015 walk a/f' same $m/HEAD/tree/a/f echo x
+check 'C015 walk a.b' same $m/HEAD/tree/a.b echo 2
+check 'C015 walk a0' same $m/HEAD/tree/a0 echo 3
+check 'C015 walk a b' same $m/HEAD/tree/'a b' echo 4
+want=`{R f ls-tree --name-only HEAD | sed 's/ /_/g'}
+check 'C015 listing in git''s order' eq $"want `{ls -n $m/HEAD/tree | sed 's,.*/,,; s/''//g; s/ /_/g'}
+umnt f
+
+# C016
+srv q
+names=(- --help .hidden ..x 'with space' 'tab	name' ünïcödé 日本 'a"b' '#hash' '$x' 'a''q' 'name
+newline')
+i=0
+for(n in $names){
+	i=`{echo $i + 1 | hoc}
+	h=`{echo $i | R q hash-object -w --stdin}
+	R q update-index --add --cacheinfo 100644,$h,$n
+}
+R q commit -q -m names
+m=$lz/mnt/q
+mnt q
+i=0
+for(n in $names){
+	i=`{echo $i + 1 | hoc}
+	if(~ $n *'
+'* *'	'*)
+		check 'C016 name with a control character is left out' no test -e $m/HEAD/tree/$n
+	if not
+		check 'C016 name '^$n same $m/HEAD/tree/$n echo $i
+}
+check 'C016 listing has all but the tab and newline' eq 11 `{ls $m/HEAD/tree | wc -l}
+check 'C016 survives' alive q
+umnt q
+
+# C017
+srv p
+# git-scm here cannot add files so deep: made with mktree
+t=`{echo '100644 blob '^`{echo deep | R p hash-object -w --stdin}^'	f' | R p mktree}
+p=f
+for(i in `{seq 101}){
+	t=`{echo '040000 tree '^$t^'	d' | R p mktree}
+	p=d/$p
+}
+R p update-ref refs/heads/main `{R p commit-tree -m deep $t}
+m=$lz/mnt/p
+mnt p
+check 'C017 one fetch at mount' eq 1 `{fetches p}
+check 'C017 101 levels, one fetch for the file' delta p 1 same $m/HEAD/tree/$p echo deep
+umnt p
+
+finish

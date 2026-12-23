@@ -1,0 +1,336 @@
+#!/bin/rc
+# git/fs -r: tree shapes, type changes, symlinks and gitlinks
+# (scenarios B006-B013, B016, and B009 but for links
+# climbing above the root, in lazy-b-bad.rc)
+
+. ./lazyutil.rc
+
+fn pf {
+	/bin/ape/sh -c 'printf "$@"' pf $*
+}
+
+# lnk repo target path: adds a symlink to the index
+fn lnk {
+	_l=`{echo -n $2 | R $1 hash-object -w --stdin}
+	R $1 update-index --add --cacheinfo 120000','$_l','$3
+}
+
+# plus n m: n+m
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# packet tracing of what the server is asked
+cat >$lz/ssh <<'!'
+#!/bin/rc
+if(~ $1 -e)
+	shift 2
+shift
+echo $"* >>/n/lazy/ssh.log
+GIT_TRACE_PACKET=/n/lazy/trace
+exec rc -c $"*
+!
+
+# wanted hash: the server was asked for the object
+fn wanted {
+	grep -s 'want '^$1 $lz/trace
+}
+
+echo @@ one name, many types @@
+# B006
+mkrepo tc
+s=$lz/srv/tc
+echo 'hello world' >$s/foo
+echo 'hi planet' >$s/bar
+R tc update-index --add foo bar
+R tc commit -q -m initial
+R tc branch initial
+rm $s/foo
+lnk tc bar foo
+R tc commit -q -m 'foo symlinked to bar'
+R tc branch foo-symlinked-to-bar
+echo 'how far is the sun?' >$s/foo
+R tc update-index foo
+R tc commit -q -m 'foo back to file'
+R tc branch foo-back-to-file
+pf '\0' >$s/foo
+R tc update-index foo
+R tc commit -q -m 'foo becomes binary'
+R tc branch foo-becomes-binary
+rm $s/foo
+R tc update-index --remove foo
+mkdir $s/foo
+echo 'if only I knew' >$s/foo/baz
+R tc update-index --add foo/baz
+R tc commit -q -m 'foo becomes a directory'
+R tc branch foo-becomes-a-directory
+echo 'hello world' >$s/foo/baz
+R tc update-index foo/baz
+R tc commit -q -m 'foo/baz is the original foo'
+R tc branch foo-baz-renamed-from-foo
+mnt tc
+h=$lz/mnt/tc/branch/heads
+check 'B006 initial file' same $h/initial/tree/foo echo 'hello world'
+check 'B006 link followed' same $h/foo-symlinked-to-bar/tree/foo echo 'hi planet'
+check 'B006 link is a file' no test -d $h/foo-symlinked-to-bar/tree/foo
+check 'B006 back to file' same $h/foo-back-to-file/tree/foo echo 'how far is the sun?'
+check 'B006 binary' same $h/foo-becomes-binary/tree/foo R tc cat-file blob foo-becomes-binary:foo
+check 'B006 binary length' eq 1 `{ls -l $h/foo-becomes-binary/tree/foo | awk '{print $6}'}
+check 'B006 directory' test -d $h/foo-becomes-a-directory/tree/foo
+check 'B006 directory listing' eq baz `{ls $h/foo-becomes-a-directory/tree/foo | sed 's,.*/,,'}
+check 'B006 in directory' same $h/foo-becomes-a-directory/tree/foo/baz echo 'if only I knew'
+f=`{fetches tc}
+check 'B006 renamed' same $h/foo-baz-renamed-from-foo/tree/foo/baz echo 'hello world'
+check 'B006 renamed blob not fetched again' eq $f `{fetches tc}
+check 'B006 file again after dir' no test -d $h/foo-back-to-file/tree/foo
+check 'B006 binary again' eq 1 `{ls -l $h/foo-becomes-binary/tree/foo | awk '{print $6}'}
+for(b in initial foo-back-to-file foo-becomes-binary foo-becomes-a-directory foo-baz-renamed-from-foo)
+	check 'B006 '^$b^' as git' sametree tc $b
+umnt tc
+
+echo @@ directory and file swap @@
+# B007
+mkrepo sw
+s=$lz/srv/sw
+mkdir $s/dc $s/dr $s/dt
+touch $s/dc/1 $s/dr/2 $s/dt/3 $s/fc $s/fr $s/ft
+R sw add .
+R sw commit -q -m initial
+rm -r $s/dt $s/dr $s/ft $s/fr
+mkdir $s/da $s/ft
+for(p in dc/1 da/4 dt ft/5 fc)
+	echo hello >$s/$p
+R sw add -A
+R sw commit -q -m second
+mnt sw
+m=$lz/mnt/sw
+p=$m/object/`{cat $m/HEAD/parent}^/tree
+check 'B007 dt file now' same $m/HEAD/tree/dt echo hello
+check 'B007 ft dir now' test -d $m/HEAD/tree/ft
+check 'B007 dt dir before' test -d $p/dt
+check 'B007 ft empty file before' eq 0 `{cat $p/ft | wc -c}
+check 'B007 dr gone' no test -e $m/HEAD/tree/dr
+check 'B007 HEAD as git' sametree sw HEAD
+check 'B007 parent as git' sametree sw 'HEAD^'
+check 'B007 back through ..' test -d $m/HEAD/tree/ft/../ft
+umnt sw
+
+echo @@ symlinks @@
+# B008
+mkrepo ln
+s=$lz/srv/ln
+mkdir -p $s/arch/i386/boot $s/arch/x86_64
+seq 1 5 >$s/arch/i386/boot/Makefile
+echo hi >$s/bar
+R ln add .
+lnk ln ../i386/boot arch/x86_64/boot
+lnk ln bar foo
+R ln commit -q -m links
+mnt ln
+t=$lz/mnt/ln/HEAD/tree
+f=`{fetches ln}
+ls -l $t >/dev/null
+check 'B008 one fetch for links and targets' eq `{plus $f 1} `{fetches ln}
+check 'B008 link to file' same $t/foo echo hi
+check 'B008 link length' eq 3 `{ls -l $t/foo | awk '{print $6}'}
+check 'B008 link listed as file' eq 3 `{ls -l $t | awk '$NF ~ /\/foo$/ { print $6 }'}
+check 'B008 no fetch for it' eq `{plus $f 1} `{fetches ln}
+check 'B008 link to dir' test -d $t/arch/x86_64/boot
+check 'B008 listed through link' eq Makefile `{ls $t/arch/x86_64/boot | sed 's,.*/,,'}
+check 'B008 file through link' same $t/arch/x86_64/boot/Makefile seq 1 5
+f=`{fetches ln}
+check 'B008 same blob by real path' same $t/arch/i386/boot/Makefile seq 1 5
+check 'B008 at no cost' eq $f `{fetches ln}
+check 'B008 dir with link listed' eq 'boot' `{ls $t/arch/x86_64 | sed 's,.*/,,'}
+umnt ln
+
+echo @@ dangling and looping symlinks @@
+# B009 (the links above the root are in lazy-b-bad.rc)
+mkrepo dl
+s=$lz/srv/dl
+echo x >$s/x
+R dl add x
+lnk dl narf pinky
+lnk dl 'take over' brain
+lnk dl .git dotgit
+lnk dl .. d/up
+lnk dl . d/self
+lnk dl /etc/passwd abs
+lnk dl ../../outside d/esc
+lnk dl ../d d/loop
+R dl commit -q -m dangling
+mnt dl
+t=$lz/mnt/dl/HEAD/tree
+check 'B009 listing' eq 'abs brain d dotgit pinky x' `{ls -Q $t | sed 's,.*/,,'}
+check 'B009 listing d' eq 'esc loop self up' `{ls $t/d | sed 's,.*/,,'}
+check 'B009 pinky' same $t/pinky echo -n narf
+check 'B009 brain' same $t/brain echo -n 'take over'
+check 'B009 dotgit' same $t/dotgit echo -n .git
+check 'B009 abs' same $t/abs echo -n /etc/passwd
+check 'B009 esc' same $t/d/esc echo -n ../../outside
+check 'B009 esc length' eq 13 `{ls -l $t/d/esc | awk '{print $6}'}
+check 'B009 up not followed' same $t/d/up echo -n ..
+check 'B009 self not followed' same $t/d/self echo -n .
+check 'B009 loop not followed' same $t/d/loop echo -n ../d
+check 'B009 du ends' eval 'du -a $t >/dev/null'
+check 'B009 survives' nonempty `{ctl dl fetches}
+umnt dl
+
+echo @@ gitlinks @@
+# B010
+mkrepo gl
+s=$lz/srv/gl
+G init -q $s/sub
+echo f >$s/sub/f
+G -C $s/sub add f
+G -C $s/sub commit -q -m first
+sh=`{G -C $s/sub rev-parse HEAD}
+echo a >$s/a
+touch $s/'[bracket]'
+echo '[submodule "sub"]
+	path = sub
+	url = ./sub' >$s/.gitmodules
+R gl add a '[bracket]' .gitmodules
+R gl update-index --add --cacheinfo 160000','$sh',sub'
+R gl commit -q -m x
+G init -q $s/submod2
+echo g >$s/submod2/g
+G -C $s/submod2 add g
+G -C $s/submod2 commit -q -m second
+sh2=`{G -C $s/submod2 rev-parse HEAD}
+R gl add submod2 >[2]/dev/null
+R gl commit -q -m y
+check 'B010 server has gitlinks' eq '160000 160000' `{R gl ls-tree HEAD sub submod2 | awk '{print $1}'}
+mnt gl
+t=$lz/mnt/gl/HEAD/tree
+f=`{fetches gl}
+check 'B010 listing' eq '.gitmodules [bracket] a sub submod2' `{ls -Q $t | sed 's,.*/,,'}
+check 'B010 one fetch for the listing' eq `{plus $f 1} `{fetches gl}
+check 'B010 sub is a dir' test -d $t/sub
+check 'B010 submod2 is a dir' test -d $t/submod2
+check 'B010 sub empty' eq '' `{ls $t/sub}
+check 'B010 submod2 empty' eq '' `{ls $t/submod2}
+check 'B010 .gitmodules' same $t/.gitmodules R gl cat-file blob HEAD:.gitmodules
+check 'B010 a' same $t/a echo a
+check 'B010 a was wanted (trace works)' wanted `{R gl rev-parse HEAD:a}
+check 'B010 sub never wanted' no wanted $sh
+check 'B010 submod2 never wanted' no wanted $sh2
+check 'B010 no more fetches' eq `{plus $f 1} `{fetches gl}
+check 'B010 as git' sametree gl HEAD
+umnt gl
+
+echo @@ gitlinks to nothing @@
+# B011
+mkrepo gn
+z=0123456789012345678901234567890123456789
+o=1111111111111111111111111111111111111111
+t1=`{pf '160000 commit %s\tsm\n' $z | R gn mktree}
+r1=`{pf '040000 tree %s\tdir\n' $t1 | R gn mktree}
+c1=`{R gn commit-tree $r1 -m c1}
+b=`{echo sm1 | R gn hash-object -w --stdin}
+t2=`{pf '100644 blob %s\tsm\n' $b | R gn mktree}
+r2=`{pf '040000 tree %s\tdir\n' $t2 | R gn mktree}
+c2=`{R gn commit-tree $r2 -p $c1 -m c2}
+t3=`{pf '160000 commit %s\tsm\n' $o | R gn mktree}
+r3=`{pf '040000 tree %s\tdir\n' $t3 | R gn mktree}
+c3=`{R gn commit-tree $r3 -p $c2 -m c3}
+R gn update-ref refs/heads/main $c3
+R gn update-ref refs/heads/c1 $c1
+R gn update-ref refs/heads/c2 $c2
+mnt gn
+h=$lz/mnt/gn/branch/heads
+f=`{fetches gn}
+ls -l $h/c1/tree/dir >/dev/null
+check 'B011 c1 listing fetches nothing' eq $f `{fetches gn}
+check 'B011 c1 gitlink dir' test -d $h/c1/tree/dir/sm
+check 'B011 c3 gitlink dir' test -d $h/main/tree/dir/sm
+check 'B011 c2 blob' same $h/c2/tree/dir/sm echo sm1
+check 'B011 c2 is a file' no test -d $h/c2/tree/dir/sm
+check 'B011 gitlink hashes never wanted' no wanted '('$z'|'$o')'
+check 'B011 gitlink object not there' no ls $lz/mnt/gn/object/$z
+check 'B011 survives' same $h/c2/tree/dir/sm echo sm1
+check 'B011 ctl' nonempty `{ctl gn fetches}
+umnt gn
+
+echo @@ tree order @@
+# B012
+mkrepo ord
+s=$lz/srv/ord
+mkdir $s/foo
+echo base >$s/foo/one
+echo base >$s/foo/two
+echo base >$s/foo.ext
+echo x >$s/foo-
+echo y >$s/foo0
+R ord add .
+R ord commit -q -m base
+mnt ord
+t=$lz/mnt/ord/HEAD/tree
+w=`{R ord ls-tree --name-only HEAD}
+check 'B012 directory order is git''s' eq $"w `{ls -nQ $t | sed 's,.*/,,'}
+check 'B012 foo dir' test -d $t/foo
+check 'B012 foo.ext' same $t/foo.ext echo base
+check 'B012 foo-' same $t/foo- echo x
+check 'B012 foo0' same $t/foo0 echo y
+check 'B012 foo/one' same $t/foo/one echo base
+check 'B012 as git' sametree ord HEAD
+umnt ord
+
+echo @@ deep trees @@
+# B013
+mkrepo deep
+s=$lz/srv/deep
+d=''
+for(i in `{seq 1 64})
+	d=$d^d^$i^/
+mkdir -p $s/$d
+echo leaf >$s/$d^leaf
+mkdir -p $s/one/two/three
+echo file >$s/one/two/three/file
+R deep add .
+R deep commit -q -m deep
+mnt deep
+t=$lz/mnt/deep/HEAD/tree
+f=`{fetches deep}
+test -d $t/one/two/three
+check 'B013 walk costs nothing' eq $f `{fetches deep}
+check 'B013 listing' eq file `{ls $t/one/two/three | sed 's,.*/,,'}
+check 'B013 one fetch for it' eq `{plus $f 1} `{fetches deep}
+check 'B013 file' same $t/one/two/three/file echo file
+check 'B013 read costs nothing' eq `{plus $f 1} `{fetches deep}
+check 'B013 deep leaf' same $t/$d^leaf echo leaf
+check 'B013 deep leaf in one fetch' eq `{plus $f 2} `{fetches deep}
+check 'B013 deep walk from inside' eval '@{cd $t/d1/d2/d3 && cat d4/d5/d6/d7/d8/d9/d10/d11/d12/d13/d14/d15/d16/d17/d18/d19/d20/../d20/d21/d22/d23/d24/d25/d26/d27/d28/d29/d30/d31/d32/d33/d34/d35/d36/d37/d38/d39/d40/d41/d42/d43/d44/d45/d46/d47/d48/d49/d50/d51/d52/d53/d54/d55/d56/d57/d58/d59/d60/d61/d62/d63/d64/leaf} | grep -s leaf'
+umnt deep
+
+echo @@ shared subtrees @@
+# B016
+mkrepo st
+s=$lz/srv/st
+echo outer >$s/outer.txt
+R st add .
+R st commit -q -m outer
+R st checkout -q --orphan inner
+R st rm -rfq .
+echo inner >$s/inner.txt
+R st add .
+R st commit -q -m inner
+R st checkout -q main
+R st merge -q -s ours --no-commit --allow-unrelated-histories inner >/dev/null >[2=1]
+R st read-tree --prefix'=inner/' -u inner
+R st commit -q -m merge
+mnt st
+m=$lz/mnt/st
+check 'B016 inner as subdir' same $m/HEAD/tree/inner/inner.txt echo inner
+f=`{fetches st}
+check 'B016 inner as root' same $m/branch/heads/inner/tree/inner.txt echo inner
+check 'B016 at no cost' eq $f `{fetches st}
+check 'B016 tree object' eq inner.txt `{ls $m/object/`{R st rev-parse 'inner^{tree}'} | sed 's,.*/,,'}
+check 'B016 subtree object' eq inner.txt `{ls $m/object/`{R st rev-parse 'HEAD:inner'} | sed 's,.*/,,'}
+check 'B016 still at no cost' eq $f `{fetches st}
+w=`{R st rev-parse 'HEAD^1' 'HEAD^2'}
+check 'B016 two parents' eq $"w `{cat $m/HEAD/parent}
+check 'B016 as git' sametree st HEAD
+umnt st
+
+finish

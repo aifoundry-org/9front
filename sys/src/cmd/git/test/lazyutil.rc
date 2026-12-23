@@ -1,0 +1,196 @@
+# Helpers for the tests of git/fs -r.
+# Repositories served are made with git-scm, which also
+# says what git/fs must show; the remote is reached through
+# a gitwire(4) whose ssh runs the command here.
+
+. ./util.rc
+
+if(! test -x /bin/git-scm/git){
+	echo skipped: no /bin/git-scm/git
+	exit ''
+}
+
+rfork e
+bind -a /bin/git-scm /bin
+lz=/n/lazy
+ramfs -m $lz
+mkdir -p $lz/srv $lz/cache $lz/mnt $lz/wire
+HOME=$lz
+GIT_CONFIG_NOSYSTEM=1
+GIT_AUTHOR_NAME='A U Thor'
+GIT_AUTHOR_EMAIL=author@example.com
+GIT_AUTHOR_DATE='1112911993 -0700'
+GIT_COMMITTER_NAME='C O Mitter'
+GIT_COMMITTER_EMAIL=committer@example.com
+GIT_COMMITTER_DATE='1112911993 -0700'
+fails=()
+nok=0
+
+fn G {
+	/bin/git-scm/git $*
+}
+
+# G in a served repository: R name args
+fn R {
+	_s=$1
+	shift
+	/bin/git-scm/git -C $lz/srv/$_s $*
+}
+
+# ssh that runs the remote command here, and logs it
+cat >$lz/ssh <<'!'
+#!/bin/rc
+if(~ $1 -e)
+	shift 2
+shift
+echo $"* >>/n/lazy/ssh.log
+exec rc -c $"*
+!
+chmod +x $lz/ssh
+gitwire -S $lz/ssh -m $lz/wire
+
+# mkrepo name: an empty repository to serve, which allows filters
+fn mkrepo {
+	G init -q -b main $lz/srv/$1
+	R $1 config uploadpack.allowFilter true
+}
+
+# commit name msg [file content]...: writes the files, commits all
+fn commit {
+	_r=$1
+	_m=$2
+	shift 2
+	while(! ~ $#* 0 1){
+		ifs='
+' {mkdir -p `{basename -d $lz/srv/$_r/$1}}
+		echo $2 >$lz/srv/$_r/$1
+		shift 2
+	}
+	R $_r add -A
+	R $_r commit -q --allow-empty -m $_m
+}
+
+# mnt name [url]: serves srv/name on mnt/name, cached in cache/name
+fn mnt {
+	if(~ $#* 2)
+		_u=$2
+	if not
+		_u=ssh://fake$lz/srv/$1
+	mkdir -p $lz/cache/$1 $lz/mnt/$1
+	@{cd $lz/cache/$1 && git/fs -r $_u -m $lz/mnt/$1 -w $lz/wire}
+}
+
+fn umnt {
+	unmount $lz/mnt/$1
+}
+
+# ctl name key: a value from ctl
+fn ctl {
+	awk '$1 == "'$2'" { $1 = ""; print substr($0, 2) }' $lz/mnt/$1/ctl
+}
+
+fn fetches {
+	ctl $1 fetches
+}
+
+# check what cmd...: runs cmd, which must succeed
+fn check {
+	_w=$1
+	shift
+	if($*){
+		echo ok $_w
+		nok=`{echo $nok + 1 | hoc}
+	}
+	if not{
+		echo FAIL $_w
+		fails=($fails $_w)
+	}
+}
+
+# nonempty word...: there is a non-empty word
+fn nonempty {
+	! ~ $"* ''
+}
+
+# no cmd...: cmd fails
+fn no {
+	! $* >[2]/dev/null
+}
+
+# cached name rev: the object is in the cache
+fn cached {
+	G -C $lz/cache/$1 cat-file -e `{R $1 rev-parse $2} >[2]/dev/null
+}
+
+# eq want got...: what was got, as one string, is what is wanted
+fn eq {
+	_e=$1
+	shift
+	if(~ $"* $_e)
+		status=''
+	if not{
+		echo '	got' $"* want $_e
+		status=differ
+	}
+}
+
+# same file cmd...: the file has what cmd prints
+fn same {
+	_f=$1
+	shift
+	$* >$lz/want
+	cmp $_f $lz/want
+}
+
+# sametree name rev: the tree of rev, as served, is what git has:
+# the same names, blobs with the same bytes, and the exec bits
+fn sametree {
+	_c=`{R $1 rev-parse $2^'^{commit}'}
+	_t=$lz/mnt/$1/object/$_c/tree
+	R $1 -c core.quotepath'=false' ls-tree -r -t --format'=%(objectmode) %(objectname) %(path)' $_c >$lz/lstree
+	awk -v 'm='$_t '
+	function q(s) { gsub(/''/, "''''", s); return "''" s "''" }
+	{
+		mode = $1; h = $2; p = $0; sub(/^[^ ]+ [^ ]+ /, "", p)
+		f = q(m "/" p)
+		if(mode == "040000" || mode == "160000")
+			print "test -d " f " || echo not a directory: " f
+		else if(mode == "120000")
+			next
+		else {
+			print "R '$1' cat-file blob " h " >'$lz'/blob; cmp -s '$lz'/blob " f " || echo differs: " f
+			if(mode == "100755")
+				print "test -x " f " || echo not executable: " f
+			else
+				print "! test -x " f " || echo executable: " f
+		}
+	}' $lz/lstree >$lz/check.rc
+	. $lz/check.rc >$lz/bad
+	awk '{ sub(/^[^ ]+ [^ ]+ /, ""); print }' $lz/lstree | sort >$lz/want
+	@{cd $_t && walk -e p} | sort >$lz/got
+	if(! cmp -s $lz/want $lz/got){
+		echo names differ:
+		diff $lz/want $lz/got
+		echo x >>$lz/bad
+	}
+	cat $lz/bad
+	! test -s $lz/bad
+}
+
+# The servers share the namespace that holds their mounts,
+# so they only go when they are unmounted.
+fn unmountall {
+	for(_m in `{ls $lz/mnt >[2]/dev/null})
+		unmount $_m >[2]/dev/null
+	unmount $lz/wire >[2]/dev/null
+}
+
+fn finish {
+	unmountall
+	if(! ~ $#fails 0){
+		echo $nok ok, $#fails failed: $fails
+		exit $#fails^' failed'
+	}
+	echo $nok ok
+	exit ''
+}

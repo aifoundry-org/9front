@@ -1,0 +1,238 @@
+#!/bin/rc
+# git/fs -r: what is fetched when, and the cache as a partial clone
+# (scenarios C041-C053 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+echo @@ laziness @@
+# C041: the man page says the start fetches the commits and
+# trees of the refs, in one request
+srv a
+for(i in 1 2 3 4 5)
+	commit a $i f$i $i
+R a branch side HEAD~2
+R a tag v1 HEAD~3
+m=$lz/mnt/a
+creset
+cmnt a
+check 'C041 one fetch at the start' eq 1 `{fetches a}
+check 'C041 ls-refs and one fetch' eq 2 `{responses}
+check 'C041 ctl and listings fetch nothing' delta a 0 ls $m/branch/heads $m/branch/tags $m/ctl
+check 'C041 HEAD was fetched' delta a 0 cat $m/HEAD/msg
+check 'C041 an object fetch does not list refs' delta a 1 cat $m/object/`{R a rev-parse HEAD~1}^/msg
+check 'C041 one more request' eq 3 `{responses}
+check 'C041 fetch with no change fetches nothing' delta a 0 ctlfetch a
+umnt a
+
+# C042
+srv p
+for(n in 1 2 3 4)
+	commit p $n file.$n.txt 'This is file: '^$n
+m=$lz/mnt/p
+mnt p
+check 'C042 file.1.txt' same $m/HEAD/tree/file.1.txt echo 'This is file: 1'
+c=$lz/cache/p
+for(kv in 'core.repositoryformatversion 1' 'remote.origin.promisor true' 'remote.origin.partialclonefilter blob:none' 'extensions.partialclone origin'){
+	kv=`{echo $kv}
+	check 'C042 config '^$kv(1) eq $kv(2) `{G -C $c config --get $kv(1)}
+}
+check 'C042 every pack has a .promisor' eq `{ls $c/.git/objects/pack/*.pack | wc -l} `{ls $c/.git/objects/pack/*.promisor | wc -l}
+want=`{R p rev-parse HEAD:file.2.txt HEAD:file.3.txt HEAD:file.4.txt | sort}
+check 'C042 missing are the blobs not read' eq $"want `{G -C $c rev-list --quiet --objects --missing'=print' HEAD | sed 's/^\?//' | sort}
+check 'C042 rev-list --missing=allow-promisor' G -C $c rev-list --quiet --objects --missing'=allow-promisor' HEAD
+check 'C042 fsck' fsck p
+umnt p
+
+# C043
+srv b
+commit b x a a b b d/c c
+commit b x a aa b bb
+m=$lz/mnt/b
+mnt b
+p=`{R b rev-parse HEAD~1}
+check 'C043 HEAD/msg' delta b 0 cat $m/HEAD/msg
+check 'C043 listing, one fetch' delta b 1 ls -l $m/HEAD/tree
+check 'C043 its files then, none' delta b 0 cat $m/HEAD/tree/a $m/HEAD/tree/b
+check 'C043 subdirectory, one' delta b 1 ls -l $m/HEAD/tree/d
+check 'C043 parent tree: commit and blobs' delta b 2 ls -l $m/object/$p/tree
+check 'C043 nothing missing' eq '' `{missing b HEAD}
+umnt b
+
+# C044
+srv f
+for(i in 1 2){
+	for(d in . a a/b a/b/c d d/f) for(n in 1 2 3 4){
+		mkdir -p $lz/srv/f/$d
+		echo $i $d $n >$lz/srv/f/$d/file.$n.txt
+	}
+	commit f c$i
+}
+m=$lz/mnt/f
+mnt f
+check 'C044 prefetch a/, one fetch' delta f 1 prefetch f HEAD/tree/a
+check 'C044 12 files' eq 12 `{ctl f wants | awk '{print $1 - 1}'}
+check 'C044 a/b/c needs none' delta f 0 cat $m/HEAD/tree/a/b/c/file.1.txt $m/HEAD/tree/a/file.4.txt
+check 'C044 d/f still lazy' delta f 1 cat $m/HEAD/tree/d/f/file.1.txt
+check 'C044 prefetch the root tree by hash, one fetch' dwants f 11 prefetch f object/`{R f rev-parse 'HEAD^{tree}'}
+check 'C044 all of it then, none' delta f 0 du -a $m/HEAD/tree
+check 'C044 and reading it' delta f 0 catall $m/HEAD/tree
+check 'C044 tree as git''s' sametree f HEAD
+check 'C044 complete tree, no fetch' delta f 0 prefetch f HEAD
+check 'C044 unknown path errs' no prefetch f HEAD/tree/nope
+umnt f
+
+# C045
+srv k
+mkdir $lz/srv/k/d
+@{cd $lz/srv/k/d && awk 'BEGIN { for(i = 1; i <= 5000; i++){ f = "f" i; print i >f; close(f) } }'}
+commit k 5000
+m=$lz/mnt/k
+mnt k
+check 'C045 prefetch of 5000 files, one fetch' delta k 1 prefetch k HEAD
+check 'C045 5000 wanted' eq 5001 `{ctl k wants}
+check 'C045 nothing missing then' eq '' `{missing k HEAD}
+for(i in 1 2 77 500 1234 2500 3333 4096 4999 5000)
+	check 'C045 f'^$i same $m/HEAD/tree/d/f$i echo $i
+umnt k
+
+echo @@ objects by hash @@
+# C046: with protocol v2, a commit no ref reaches
+srv u
+commit u one
+commit u two file2 content
+c=`{R u rev-parse HEAD}
+R u reset -q --hard 'HEAD^'
+m=$lz/mnt/u
+mnt u
+check 'C046 unreachable commit' same $m/object/$c/msg echo two
+check 'C046 its file' same $m/object/$c/tree/file2 echo content
+umnt u
+R u config uploadpack.allowAnySHA1InWant false
+fresh u
+mnt u
+check 'C046 without allowAnySHA1InWant, the same' same $m/object/$c/msg echo two
+umnt u
+
+# C047
+srv n
+commit n one
+m=$lz/mnt/n
+mnt n
+bad=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+check 'C047 no such object' no ls $m/object/$bad
+check 'C047 one fetch' eq 2 `{fetches n}
+check 'C047 error in ctl' grep -s '^error ' $m/ctl
+check 'C047 again, at most one fetch' atmost 1 `{f=`{fetches n}; ls $m/object/$bad >[2]/dev/null; echo `{fetches n} - $f | hoc}
+check 'C047 HEAD after' same $m/HEAD/msg echo one
+check 'C047 nothing left half made' nopartial n
+check 'C047 survives' alive n
+umnt n
+
+echo @@ filters @@
+# C049
+srv nf
+R nf config --unset uploadpack.allowFilter
+commit nf x a a d/b b
+commit nf y a aa
+touch $lz/tracing
+m=$lz/mnt/nf
+creset
+cmnt nf
+check 'C049 no filter: file' same $m/HEAD/tree/a echo aa
+check 'C049 no filter: listing' sametree nf HEAD
+check 'C049 the blobs came with the commit' eq 1 `{fetches nf}
+check 'C049 nothing missing' eq '' `{missing nf HEAD}
+check 'C049 no filter asked for' no grep -s 'upload-pack< filter' $lz/trace
+check 'C049 fsck' fsck nf
+umnt nf
+rm -f $lz/tracing $lz/trace
+
+# C050
+srv bf
+commit bf x a a
+R bf config uploadpackfilter.blob:none.allow false
+m=$lz/mnt/bf
+quiet mnt bf
+if(cat $m/HEAD/tree/a >$lz/out >[2]/dev/null)
+	check 'C050 banned filter: the file' same $lz/out echo a
+if not
+	check 'C050 banned filter: the server''s error' grep -s '^error .*filter' $m/ctl
+check 'C050 survives' alive bf
+quiet ctlfetch bf
+check 'C050 fetch still answers' alive bf
+umnt bf
+R bf config --unset uploadpackfilter.blob:none.allow
+R bf config uploadpackfilter.allow false
+fresh bf
+quiet mnt bf
+check 'C050 all filters banned: survives' alive bf
+umnt bf
+R bf config --unset uploadpackfilter.allow
+echo '[uploadpackfilter "tree"]
+	maxDepth' >>$lz/srv/bf/.git/config
+check 'C050 bogus filter config: git-scm clone fails too' no quiet G clone -q --filter'='blob:none file://$lz/srv/bf $lz/bfclone
+rm -rf $lz/bfclone
+fresh bf
+mnt bf >[2]$lz/bf.err
+fn bferr {
+	if(test -f $m/ctl)
+		grep -s '^error ' $m/ctl
+	if not
+		grep -s . $lz/bf.err
+}
+sed 's/^/	mount said: /' $lz/bf.err
+check 'C050 bogus filter config: refused at mount, or an error in ctl' bferr
+if(test -f $m/ctl){
+	check 'C050 bogus filter config: survives' alive bf
+	umnt bf
+}
+
+# C051
+srv r1
+commit r1 x f1 1 f2 2 f3 3 f4 4 f5 5 sub/a a sub/s/b b
+m=$lz/mnt/r1
+mnt r1
+fn types {
+	G -C $lz/cache/r1 cat-file --batch-check --batch-all-objects | awk '$2 == "'$1'"' | wc -l
+}
+check 'C051 no blobs after the commit fetch' eq 0 `{types blob}
+check 'C051 all trees' eq `{R r1 ls-tree -r -t -d HEAD | wc -l | awk '{print $1 + 1}'} `{types tree}
+check 'C051 a file' same $m/HEAD/tree/sub/s/b echo b
+check 'C051 one blob then' eq 1 `{types blob}
+umnt r1
+
+# C052: the server is a partial clone of lop
+srv lop
+dd -if /dev/random -bs 1024 -count 10 -of $lz/srv/lop/foo >[2]/dev/null
+commit lop x small s
+G clone -q --bare --no-local --filter'=blob:limit=5k' file://$lz/srv/lop $lz/srv/pc
+R pc config uploadpack.allowFilter true
+m=$lz/mnt/pc
+mnt pc
+if(G clone -q --no-local file://$lz/srv/pc $lz/pcclone >[2]/dev/null){
+	check 'C052 blob from the server''s promisor' same $m/HEAD/tree/foo R lop cat-file blob HEAD:foo
+	check 'C052 one fetch' eq 2 `{fetches pc}
+}
+if not
+	check 'C052 git-scm cannot fetch it either: clean error' no cat $m/HEAD/tree/foo
+check 'C052 small file' same $m/HEAD/tree/small echo s
+check 'C052 survives' alive pc
+umnt pc
+rm -rf $lz/pcclone
+
+# C053: git-scm fetches through the cache's remote
+srv g
+for(n in 1 2)
+	commit g $n file.$n.txt $n
+m=$lz/mnt/g
+mnt g
+GIT_SSH=$lz/ssh
+GIT_SSH_VARIANT=simple
+check 'C053 git-scm fetches a missing blob' eq 2 `{G -C $lz/cache/g cat-file -p HEAD:file.2.txt}
+check 'C053 git/fs then has it' delta g 0 same $m/HEAD/tree/file.2.txt echo 2
+GIT_SSH=()
+GIT_SSH_VARIANT=()
+umnt g
+
+finish

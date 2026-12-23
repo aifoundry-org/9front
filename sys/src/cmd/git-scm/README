@@ -1,0 +1,96 @@
+git-scm: Git 2.56.1 for 9front, built with APE
+
+This is a subset of the Git sources: what is needed to build git
+and its helper programs with pcc, plus the shell scripts Git installs.  The tests, documentation, translations,
+Perl and Tcl parts are left out.  COPYING has Git's licence.
+
+Build and install:
+
+	cd /sys/src/cmd/git-scm
+	mk install
+
+This needs the APE fixes of the same tree.  Programs and scripts go
+in /$objtype/bin/git-scm.  The templates git init copies are kept
+in /sys/lib/git-scm/templates, and the system-wide configuration
+and attributes, if any, are read from /sys/lib/git-scm/gitconfig
+and /sys/lib/git-scm/gitattributes.
+
+/bin/git is already taken by git(1), the native implementation, so
+put this one in front of it where you want it:
+
+	bind -b /bin/git-scm /bin
+
+The scripts and some commands (rebase -i, mergetool, filter-branch)
+run /bin/ape/sh and expect POSIX tools such as sed and awk in $path.
+Output is not paged unless GIT_PAGER or core.pager says so (try p).
+Git uses its default editor, ed, only when TERM is set, so set
+EDITOR, GIT_EDITOR or core.editor for commit messages.
+
+Hooks and other scripts git runs are executed directly, so the
+customary #!/bin/sh first line needs a /bin/sh:
+
+	bind -a /bin/ape /bin
+
+Not available: the dumb http protocol, http push over WebDAV,
+threads, gettext, iconv, mmap, symbolic links, and the fsmonitor
+daemon.  The local, git://, ssh, http and https transports work, and
+git daemon serves git://.
+
+http and https go through webfs(4), which must be mounted on
+/mnt/web; git-remote-http (and its copy git-remote-https) speaks
+Git's smart protocol over it in place of curl, and git-http-fetch
+gets the packs a server hands out as packfile URIs.  webfs follows
+redirects and answers a server's request for a password from
+factotum; failing that, git asks its credential helpers or prompts.
+Proxies, client certificates and the http.ssl*, http.cookieFile and
+http.curlopt* settings are curl's and do nothing here.
+
+For ssh, git runs gitssh, which turns git's OpenSSH-style arguments
+into ssh(1) ones: a port in an ssh:// URL becomes tcp!host!port, and
+GIT_PROTOCOL, which asks for protocol version 2, is passed with
+ssh -e.  As with ssh(1), the RSA key must be in factotum and the server's thumbprint in
+$home/lib/sshthumbs; the thumbprint is recorded under the dial
+string, e.g. server=tcp!host!2222 for port 2222.  scp-like addresses
+take the dial string too: user@tcp!host!2222:path.
+
+With transport.gitwire set (git config --global transport.gitwire
+true), ssh, scp-like and git:// URLs go instead through gitwire(4),
+which must be running on /mnt/gitwire: git-remote-gitwire, another
+copy of git-remote-http, talks smart http to it, and gitwire runs
+ssh(1), or the ssh of GIT_SSH, GIT_SSH_COMMAND or core.sshCommand,
+or dials git://.  The ssh variants of ssh.variant (putty, plink) and
+-4/-6 are not available that way.
+
+git daemon needs an address it can listen on: with --listen=127.0.0.1
+that means a loopback interface (ip/ipconfig loopback /dev/null 127.1).
+
+The Plan 9 changes to Git are in plan9/ (headers that complete APE
+and a few compat functions) and small portability fixes in Git
+proper:
+	- function pointer types made to match (odb/source-packed.c,
+	  config.c)
+	- on-disk headers packed to 4 bytes (pack.h, read-cache-ll.h,
+	  pack-revindex.c); 6c pads structures to 8
+	- CSPRNG_DEVICE to read /dev/random
+	- DEFAULT_SSH, the ssh command used when nothing else says, so
+	  that git runs gitssh
+	- clone copies objects instead of hard linking them
+	- http-webfs.c, with a WEBFS_HTTP part of remote-curl.c, does
+	  smart http through webfs(4), and through gitwire(4) for ssh
+	  and git:// with transport.gitwire (transport.c,
+	  transport-helper.c)
+	- range-diff sizes its memory limit by size_t, which is 32 bits
+	- initializers in forms the compiler takes: no designated
+	  bitfields after the first of a group, nested members in
+	  braces, compound literals as complete positional lists;
+	  rev_info_init() replaces REV_INFO_INIT
+
+This directory is generated, mkfile included, from a Git tree that
+carries these changes, by plan9/vendor.sh run on a Unix host with
+GNU make and Python:
+
+	plan9/vendor.sh /path/to/9front/sys/src/cmd/git-scm
+
+Git's Makefile, with the settings in config.mak (NO_CURL,
+NO_PTHREADS, NO_MMAP, NO_REGEX, ...), decides the objects and the
+compiler flags for each file.

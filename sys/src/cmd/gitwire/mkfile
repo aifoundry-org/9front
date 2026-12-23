@@ -1,0 +1,8 @@
+</$objtype/mkfile
+BIN=/$objtype/bin
+TARG=gitwire
+
+HFILES=dat.h fns.h
+OFILES=wire.$O fs.$O
+
+</sys/src/cmd/mkone

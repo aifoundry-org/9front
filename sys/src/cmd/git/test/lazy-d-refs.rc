@@ -1,0 +1,267 @@
+#!/bin/rc
+# git/fs -r: refs of the remote (scenarios D041-D051, from git-scm
+# t6xxx-t9xxx)
+
+. ./lazyutil.rc
+
+fn plus {
+	echo $1 + $2 | hoc
+}
+
+# D041
+echo @@ branch and tag of the same name @@
+mkrepo d41
+commit d41 one f one
+commit d41 two f two
+R d41 tag -m tagmsg main 'HEAD^'
+mnt d41
+m=$lz/mnt/d41
+tip=`{R d41 rev-parse refs/heads/main}
+check 'D041 heads/main' eq $tip `{cat $m/branch/heads/main/hash}
+check 'D041 HEAD' eq $tip `{cat $m/HEAD/hash}
+check 'D041 tags/main' eq `{R d41 rev-parse 'refs/tags/main^{commit}'} `{cat $m/branch/tags/main/hash}
+check 'D041 tags/main msg' same $m/branch/tags/main/msg echo one
+# a branch is a commit directory, as HEAD is
+check 'D041 HEAD is a directory' test -d $m/HEAD
+check 'D041 branch is a directory' test -d $m/branch/heads/main
+check 'D041 tag is a directory' test -d $m/branch/tags/main
+umnt d41
+
+# D042
+echo @@ odd ref names, many packed refs @@
+mkrepo d42
+commit d42 one f one
+for(b in 'fun%20plugin' 'more%20fun%20plugin!' '%2Eleading_dot' 'trailing_dot%2E' 'not-a%40{0}reflog%40' topic/a/b/c ünïcode)
+	R d42 branch $b
+for(t in foo/one foo/two foo/three bar baz)
+	R d42 tag $t
+h=`{R d42 rev-parse HEAD}
+awk -v 'h='$h 'BEGIN { for(i = 0; i < 1000; i++) printf "create refs/tags/t%04d %s\n", i, h }' | R d42 update-ref --stdin
+R d42 pack-refs --all
+mnt d42
+m=$lz/mnt/d42/branch
+f=`{fetches d42}
+check 'D042 heads' eq '%2Eleading_dot fun%20plugin main more%20fun%20plugin! not-a%40{0}reflog%40 topic trailing_dot%2E ünïcode' `{ls -pQ $m/heads}
+check 'D042 nested' eq c `{ls -p $m/heads/topic/a/b}
+check 'D042 nested hash' eq $h `{cat $m/heads/topic/a/b/c/hash}
+check 'D042 tags/foo' eq 'one three two' `{ls -p $m/tags/foo}
+check 'D042 funny hash' eq $h `{cat $m/heads/'more%20fun%20plugin!'/hash}
+check 'D042 unicode hash' eq $h `{cat $m/heads/ünïcode/hash}
+check 'D042 1003 tags' eq 1003 `{ls $m/tags | wc -l}
+check 'D042 t0999' eq $h `{cat $m/tags/t0999/hash}
+check 'D042 listings need no fetch' eq $f `{fetches d42}
+R d42 show-ref | sed 's/ .*//' | sort -u >$lz/want
+check 'D042 one commit' eq 1 `{wc -l <$lz/want}
+G -C $lz/cache/d42 show-ref | awk '{ print $2 }' | sort >$lz/got
+R d42 show-ref | awk '{ print $2 }' | sort >$lz/want
+check 'D042 cache refs as the server' cmp $lz/want $lz/got
+umnt d42
+
+# D043
+echo @@ refs named HEAD @@
+mkrepo d43
+commit d43 one f one
+commit d43 two f two
+commit d43 three f three
+R d43 update-ref refs/tags/HEAD 'HEAD^'
+R d43 update-ref refs/heads/HEAD HEAD~2
+mnt d43
+m=$lz/mnt/d43
+check 'D043 HEAD' eq `{R d43 rev-parse main} `{cat $m/HEAD/hash}
+check 'D043 tags listed' eq HEAD `{ls -p $m/branch/tags}
+check 'D043 tags/HEAD' eq `{R d43 rev-parse refs/tags/HEAD} `{cat $m/branch/tags/HEAD/hash}
+# the remote has a branch HEAD: branch/heads/HEAD is it
+check 'D043 heads/HEAD' eq `{R d43 rev-parse refs/heads/HEAD} `{cat $m/branch/heads/HEAD/hash}
+check 'D043 cache HEAD a symref' eq refs/heads/main `{G -C $lz/cache/d43 symbolic-ref HEAD}
+umnt d43
+
+# D044
+echo @@ only heads, tags and HEAD are mirrored @@
+mkrepo d44
+commit d44 one f one
+R d44 update-ref refs/odd/spot main
+R d44 notes add -m n HEAD
+R d44 update-ref refs/remotes/origin/main main
+c=`{R d44 commit-tree -m hidden 'HEAD^{tree}'}
+R d44 update-ref refs/hidden/commit $c
+R d44 update-ref refs/namespaces/namespace/refs/namespaced/commit $c
+r=`{R d44 commit-tree -m replaced 'HEAD^{tree}'}
+R d44 replace HEAD $r
+mnt d44
+m=$lz/mnt/d44
+check 'D044 branch/' eq 'heads tags' `{ls -p $m/branch}
+check 'D044 heads' eq main `{ls -p $m/branch/heads}
+check 'D044 tags' eq '' `{ls -p $m/branch/tags}
+check 'D044 cache refs' eq refs/heads/main `{G -C $lz/cache/d44 for-each-ref --format'=%(refname)'}
+check 'D044 not replaced' same $m/HEAD/msg echo one
+umnt d44
+
+# D045
+echo @@ refs hidden by the server @@
+mkrepo d45
+commit d45 one f one
+R d45 checkout -q -b secret
+commit d45 secret s secret
+R d45 tag -a -m h hidden
+R d45 checkout -q main
+R d45 config uploadpack.hideRefs refs/heads/secret
+R d45 config --add uploadpack.hideRefs refs/tags/hidden
+sc=`{R d45 rev-parse secret}
+mnt d45
+m=$lz/mnt/d45
+check 'D045 heads' eq main `{ls -p $m/branch/heads}
+check 'D045 tags' eq '' `{ls -p $m/branch/tags}
+# upload-pack gives hidden commits by id (git-scm fetches it too)
+G init -q $lz/d45
+check 'D045 setup: git fetches it by id' G -C $lz/d45 fetch -q file://$lz/srv/d45 $sc
+check 'D045 hidden commit by id' same $m/object/$sc/msg echo secret
+check 'D045 hidden tree' same $m/object/$sc/tree/s echo secret
+umnt d45
+
+# D046
+echo @@ server namespaces @@
+mkrepo d46
+commit d46 top f top
+ns=`{R d46 commit-tree -m namespaced 'HEAD^{tree}'}
+R d46 update-ref refs/namespaces/ns/refs/heads/main $ns
+R d46 symbolic-ref refs/namespaces/ns/HEAD refs/namespaces/ns/refs/heads/main
+awk '/^exec/ { print "GIT_NAMESPACE=ns" } { print }' $lz/ssh >$lz/nsssh
+chmod +x $lz/nsssh
+mkdir -p $lz/wirens $lz/cache/d46 $lz/mnt/d46
+gitwire -S $lz/nsssh -m $lz/wirens
+@{cd $lz/cache/d46 && git/fs -r ssh://fake$lz/srv/d46 -m $lz/mnt/d46 -w $lz/wirens}
+m=$lz/mnt/d46
+check 'D046 heads' eq main `{ls -p $m/branch/heads}
+check 'D046 HEAD' same $m/HEAD/msg echo namespaced
+check 'D046 main' eq $ns `{cat $m/branch/heads/main/hash}
+check 'D046 files' same $m/HEAD/tree/f echo top
+umnt d46
+unmount $lz/wirens
+
+# D047
+echo @@ replace refs @@
+mkrepo d47
+commit d47 c f one
+c=`{R d47 rev-parse HEAD}
+commit d47 child f two
+GIT_AUTHOR_NAME='Other Person' GIT_AUTHOR_EMAIL='other@example.com' {
+	r=`{R d47 commit-tree -m c 'HEAD^^{tree}'}
+}
+R d47 replace $c $r
+check 'D047 setup: git replaces' eq 'Other Person' `{R d47 log -1 --format'=%an' $c}
+mnt d47
+m=$lz/mnt/d47
+check 'D047 author by id' same $m/object/$c/author echo 'A U Thor <author@example.com>'
+check 'D047 author by parent' same $m/object/^`{cat $m/HEAD/parent}^/author echo 'A U Thor <author@example.com>'
+check 'D047 no replace refs' eq 'refs/heads/main' `{G -C $lz/cache/d47 for-each-ref --format'=%(refname)'}
+umnt d47
+
+# D048
+echo @@ detached HEAD on the server @@
+mkrepo d48
+commit d48 one f one
+commit d48 two f two
+R d48 checkout -q --detach 'HEAD^'
+commit d48 detached f detached
+mnt d48
+m=$lz/mnt/d48
+check 'D048 HEAD' same $m/HEAD/msg echo detached
+check 'D048 main' same $m/branch/heads/main/msg echo two
+check 'D048 ctl' eval 'cat '^$m/ctl^' >/dev/null'
+check 'D048 cache HEAD' eq `{R d48 rev-parse HEAD} `{G -C $lz/cache/d48 rev-parse HEAD}
+check 'D048 files' same $m/HEAD/tree/f echo detached
+umnt d48
+
+# D049
+echo @@ empty repository, then a first commit @@
+G init -q --bare -b main $lz/srv/d49
+R d49 config uploadpack.allowFilter true
+mnt d49
+m=$lz/mnt/d49
+check 'D049 HEAD empty' eq '' `{ls $m/HEAD}
+check 'D049 no heads' eq '' `{ls $m/branch/heads}
+check 'D049 no tags' eq '' `{ls $m/branch/tags}
+check 'D049 ctl' eval 'cat '^$m/ctl^' >/dev/null'
+check 'D049 no error' eq '' `{ctl d49 error}
+check 'D049 no fetch' eq 0 `{fetches d49}
+b=`{echo first | R d49 hash-object -w --stdin}
+t=`{echo '100644 blob '^$b^'	f' | R d49 mktree}
+R d49 update-ref refs/heads/main `{R d49 commit-tree -m first $t}
+echo fetch >$m/ctl
+check 'D049 first commit' same $m/HEAD/msg echo first
+check 'D049 one fetch' eq 1 `{fetches d49}
+check 'D049 heads' eq main `{ls -p $m/branch/heads}
+check 'D049 file' same $m/HEAD/tree/f echo first
+umnt d49
+
+# D050
+echo @@ many refs to one commit @@
+mkrepo d50
+commit d50 one f one
+for(i in `{seq 20})
+	R d50 tag t$i
+for(b in b1 b2 b3)
+	R d50 branch $b
+mnt d50
+m=$lz/mnt/d50/branch
+h=`{R d50 rev-parse HEAD}
+rm -f $lz/got
+for(r in tags/t^`{seq 20} heads/b1 heads/b2 heads/b3){
+	cat $m/$r/msg $m/$r/hash >>$lz/got
+}
+{
+	for(r in tags/t^`{seq 20} heads/b1 heads/b2 heads/b3){
+		echo one
+		echo $h
+	}
+} >$lz/want
+check 'D050 same commit everywhere' cmp $lz/want $lz/got
+check 'D050 fetched once' eq 1 `{fetches d50}
+umnt d50
+
+# D051
+echo @@ the remote changes @@
+mkrepo d51
+commit d51 A f A
+R d51 tag -a -m v1 v1
+A=`{R d51 rev-parse HEAD}
+commit d51 B f B
+B=`{R d51 rev-parse HEAD}
+R d51 tag v2
+R d51 checkout -q -b topic
+commit d51 C f C
+R d51 checkout -q main
+mnt d51
+m=$lz/mnt/d51
+check 'D051 main' same $m/branch/heads/main/msg echo B
+check 'D051 topic' same $m/branch/heads/topic/msg echo C
+check 'D051 v1' same $m/branch/tags/v1/msg echo A
+check 'D051 v2' same $m/branch/tags/v2/msg echo B
+check 'D051 B file' same $m/HEAD/tree/f echo B
+R d51 reset -q --hard $A
+commit d51 B2 f B2
+B2=`{R d51 rev-parse HEAD}
+R d51 branch -q -D topic
+R d51 tag -d v2 >/dev/null
+R d51 tag -f -a -m new v1 >/dev/null
+R d51 tag v3
+check 'D051 stale main' same $m/branch/heads/main/msg echo B
+check 'D051 stale topic' same $m/branch/heads/topic/msg echo C
+check 'D051 stale v2' same $m/branch/tags/v2/msg echo B
+f=`{fetches d51}
+echo fetch >$m/ctl
+check 'D051 new tips in one fetch' eq `{plus $f 1} `{fetches d51}
+check 'D051 main moved' same $m/branch/heads/main/msg echo B2
+check 'D051 HEAD moved' eq $B2 `{cat $m/HEAD/hash}
+check 'D051 refs' eq 'main' `{ls -p $m/branch/heads}
+check 'D051 tags' eq 'v1 v3' `{ls -p $m/branch/tags}
+check 'D051 v1 moved' eq $B2 `{cat $m/branch/tags/v1/hash}
+check 'D051 v3' eq $B2 `{cat $m/branch/tags/v3/hash}
+f=`{fetches d51}
+check 'D051 old B' eq f `{ls -p $m/object/$B/tree}
+check 'D051 old B file' same $m/object/$B/tree/f echo B
+check 'D051 old B from the cache' eq $f `{fetches d51}
+check 'D051 cache fsck' G -C $lz/cache/d51 fsck --no-progress --no-dangling
+umnt d51
+
+finish

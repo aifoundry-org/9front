@@ -1,0 +1,147 @@
+#!/bin/rc
+# git/fs -r: commit metadata and history shapes
+# (scenarios C018-C022 from git-scm's t5*)
+
+. ./lazyutil.rc
+. ./lazy-c-util.rc
+
+fn mtimeof {
+	mtime $1 | awk '{print $1}'
+}
+
+echo @@ dates @@
+# C018: the dates are not in the author and committer files,
+# which have the name and mail as the man page says; the stat
+# of a commit has the time, which does not fit 32 bits here
+srv f
+commit f normal0
+GIT_COMMITTER_DATE='@17179869183 +0000'
+GIT_AUTHOR_DATE=$GIT_COMMITTER_DATE
+commit f 'tempori parendum'
+GIT_COMMITTER_DATE='@68719476737 +0000'
+GIT_AUTHOR_DATE=$GIT_COMMITTER_DATE
+commit f far-far
+GIT_COMMITTER_DATE='1112911993 -0700'
+GIT_AUTHOR_DATE=$GIT_COMMITTER_DATE
+commit f normal
+m=$lz/mnt/f
+mnt f
+p1=`{R f rev-parse HEAD~1}
+p2=`{R f rev-parse HEAD~2}
+check 'C018 committer' eq 'C O Mitter <committer@example.com>' `{cat $m/object/$p1/committer}
+check 'C018 far future commit dir stats' test -d $m/object/$p1
+check 'C018 far future tree stats' eq 1 `{ls -ld $m/object/$p1/tree | wc -l}
+check 'C018 2^34-1 message' same $m/object/$p2/msg echo tempori parendum
+check 'C018 walks on to its parent' same $m/object/`{cat $m/object/$p2/parent}^/msg echo normal0
+check 'C018 and again' same $m/object/$p2/msg echo tempori parendum
+umnt f
+
+# C019
+srv z
+empty=`{R z hash-object -t tree -w /dev/null}
+bogus=`{echo 'tree '^$empty^'
+author Bugs Bunny 1234567890 +0000
+committer Bugs Bunny <bugs@bun.ni> 1234567890 +0000
+
+broken' | R z hash-object --literally -t commit -w --stdin}
+R z update-ref refs/heads/bogus $bogus
+for(tz in +0700 -1200 +1400){
+	GIT_AUTHOR_DATE='100000000 '^$tz
+	GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
+	commit z tz$tz
+}
+GIT_AUTHOR_DATE='@68400000 +0000'
+GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
+commit z skewed
+GIT_AUTHOR_DATE='1112911993 -0700'
+GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
+m=$lz/mnt/z
+mnt z
+check 'C019 bogus author shown' grep -s Bugs $m/branch/heads/bogus/author
+check 'C019 its message' same $m/branch/heads/bogus/msg echo broken
+check 'C019 its empty tree' isempty $m/branch/heads/bogus/tree
+check 'C019 committer of it' eq 'Bugs Bunny <bugs@bun.ni>' `{cat $m/branch/heads/bogus/committer}
+h=`{cat $m/HEAD/hash}
+for(i in 1 2 3){
+	h=`{cat $m/object/$h/parent}
+	check 'C019 walk over the skew '^$i eq `{R z log -1 --format'=%s' $h} `{cat $m/object/$h/msg}
+	check 'C019 dated in UTC, as git log %ct '^`{cat $m/object/$h/msg} eq `{R z log -1 --format'=%ct' $h} `{mtimeof $m/object/$h/tree}
+}
+check 'C019 survives' alive z
+umnt z
+
+echo @@ messages @@
+# C020
+srv e
+R e commit -q --allow-empty --allow-empty-message -m ''
+commit e file2 file2 x
+awk 'BEGIN { for(i = 0; i < 1200; i++) printf "0"; printf "\n" }' | R e commit -q --allow-empty -F -
+commit e fifth
+m=$lz/mnt/e
+mnt e
+fn body {
+	R e cat-file commit $1 | sed '1,/^$/d'
+}
+for(r in HEAD~1 HEAD~3 HEAD~2 HEAD){
+	h=`{R e rev-parse $r}
+	check 'C020 message of '^$r same $m/object/$h/msg body $h
+}
+check 'C020 1201 bytes' eq 1201 `{wc -c <$m/object/`{R e rev-parse HEAD~1}^/msg}
+check 'C020 empty' eq 0 `{wc -c <$m/object/`{R e rev-parse HEAD~3}^/msg}
+umnt e
+
+echo @@ merges @@
+# C021
+srv g
+for(c in one two three)
+	commit g $c
+R g checkout -q -b branch
+commit g four
+commit g five
+R g checkout -q main
+R g merge -q --no-ff -m merge branch
+for(b in b1 b2 b3){
+	R g checkout -q -b $b main~1
+	commit g $b $b.t $b
+}
+R g checkout -q main
+R g merge -q -m octopus b1 b2 b3 >/dev/null
+R g branch -q -D branch b1 b2 b3
+m=$lz/mnt/g
+mnt g
+want=`{R g rev-parse 'HEAD^1' 'HEAD^2' 'HEAD^3' 'HEAD^4'}
+check 'C021 octopus has four parents, in order' eq $"want `{cat $m/HEAD/parent}
+p3=`{R g rev-parse 'HEAD^3'}
+check 'C021 third parent, one fetch' delta g 1 cat $m/object/$p3/msg
+check 'C021 its message' same $m/object/$p3/msg echo b2
+mg=`{R g rev-parse 'HEAD^1'}
+check 'C021 merge, one fetch' delta g 1 cat $m/object/$mg/msg
+want=`{R g rev-parse 'HEAD^1^1' 'HEAD^1^2'}
+check 'C021 merge parents' eq $"want `{cat $m/object/$mg/parent}
+h=`{R g rev-parse 'HEAD^1^2'}
+for(s in five four){
+	check 'C021 second parent line, one fetch: '^$s delta g 1 cat $m/object/$h/msg
+	check 'C021 message '^$s same $m/object/$h/msg echo $s
+	h=`{cat $m/object/$h/parent}
+}
+check 'C021 tree through the side branch' sametree g 'HEAD^1^2^'
+umnt g
+
+# C022: the tips are fetched at the start, as the man page says
+srv u
+commit u m1
+empty=`{R u hash-object -t tree -w /dev/null}
+R u update-ref refs/heads/other `{R u commit-tree -m o1 $empty}
+for(i in `{seq 15})
+	R u update-ref refs/heads/unrelated$i `{R u commit-tree -m u$i $empty}
+m=$lz/mnt/u
+mnt u
+check 'C022 root has no parent' eq 0 `{wc -c <$m/branch/heads/other/parent}
+check 'C022 17 branches' eq 17 `{ls $m/branch/heads | wc -l}
+check 'C022 reading the tips fetches nothing' delta u 0 cat $m/branch/heads/*/msg
+for(i in 1 15)
+	check 'C022 unrelated'^$i same $m/branch/heads/unrelated$i/msg echo u$i
+check 'C022 main' same $m/branch/heads/main/msg echo m1
+umnt u
+
+finish

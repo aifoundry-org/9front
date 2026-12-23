@@ -6,11 +6,31 @@
 #include <stdio.h>
 #include <string.h>
 
-#define NSIG SIGUSR2
+#define NSIG (SIGPROF+1)
 
-char *signm[NSIG+1] = { 0,
-"SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGABRT", "SIGFPE", "SIGKILL", /* 1-7 */
-"SIGSEGV", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGUR1", "SIGUSR2", /* 8-13 */
+char *signm[NSIG] = {
+	[SIGHUP] "SIGHUP",
+	[SIGINT] "SIGINT",
+	[SIGQUIT] "SIGQUIT",
+	[SIGILL] "SIGILL",
+	[SIGABRT] "SIGABRT",
+	[SIGBUS] "SIGBUS",
+	[SIGFPE] "SIGFPE",
+	[SIGKILL] "SIGKILL",
+	[SIGUSR1] "SIGUSR1",
+	[SIGSEGV] "SIGSEGV",
+	[SIGUSR2] "SIGUSR2",
+	[SIGPIPE] "SIGPIPE",
+	[SIGALRM] "SIGALRM",
+	[SIGTERM] "SIGTERM",
+	[SIGCHLD] "SIGCHLD",
+	[SIGCONT] "SIGCONT",
+	[SIGSTOP] "SIGSTOP",
+	[SIGTSTP] "SIGTSTP",
+	[SIGTTIN] "SIGTTIN",
+	[SIGTTOU] "SIGTTOU",
+	[SIGVTALRM] "SIGVTALRM",
+	[SIGPROF] "SIGPROF",
 };
 
 main(int argc, char **argv)
@@ -28,7 +48,7 @@ main(int argc, char **argv)
 	if (*argv[1] == '-') {
 		if (argv[1][1] == 'l') {
 			int i = 0;
-			for (signo = 1; signo <= NSIG; signo++)
+			for (signo = 1; signo < NSIG; signo++)
 				if (signm[signo]) {
 					printf("%s ", signm[signo]);
 					if (++i%8 == 0)
@@ -39,14 +59,14 @@ main(int argc, char **argv)
 			exit(0);
 		} else if (isdigit(argv[1][1])) {
 			signo = atoi(argv[1]+1);
-			if (signo < 0 || signo > NSIG) {
+			if (signo < 0 || signo >= NSIG) {
 				fprintf(stderr, "kill: %s: number out of range\n",
 				    argv[1]);
 				exit(1);
 			}
 		} else {
 			char *name = argv[1]+1;
-			for (signo = 1; signo <= NSIG; signo++)
+			for (signo = 1; signo < NSIG; signo++)
 				if (signm[signo] && (
 				    !strcmp(signm[signo], name)||
 				    !strcmp(signm[signo]+3, name)))

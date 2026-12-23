@@ -1,0 +1,138 @@
+#!/bin/rc
+# git/fs -r: symbolic links (scenarios A028, A029)
+# git cat-file --follow-symlinks says what each link resolves to;
+# links git cannot resolve in the tree read as their target text.
+
+. ./lazyutil.rc
+. ./lazy-a-util.rc
+
+# within secs cmd...: cmd, killed if it takes longer
+fn within {
+	_t=$1
+	shift
+	$* &
+	_p=$apid
+	{sleep $_t; echo kill >/proc/$_p/note} >[2]/dev/null &
+	_k=$apid
+	wait $_p
+	_s=$status
+	echo kill >/proc/$_k/note >[2]/dev/null
+	status=$_s
+}
+
+# link name target: adds a symlink to the index of srv name
+fn link {
+	_h=`{echo -n $3 | R $1 hash-object -w --stdin}
+	R $1 update-index --add --cacheinfo 120000','$_h','$2
+}
+
+# resolves name path prefix: path as served below prefix, as git resolves it
+fn resolves {
+	_r=`{echo HEAD:$2 | R $1 cat-file --batch-check --follow-symlinks | sed 1q}
+	_f=$3/$2
+	switch($_r(2)){
+	case blob
+		same $_f R $1 cat-file blob $_r(1)
+	case tree
+		if(~ $2 $ancestorlinks)
+			test -f $_f && same $_f R $1 cat-file blob HEAD:$2
+		if not{
+			R $1 ls-tree --name-only $_r(1) >$lz/want
+			ls $_f | sed 's,.*/,,' >$lz/got
+			test -d $_f && cmp -s $lz/want $lz/got
+		}
+	case *
+		# not in the tree: the link itself
+		test -f $_f && same $_f R $1 cat-file blob HEAD:$2
+	}
+}
+
+echo @@ A028 symlink resolution matrix @@
+# links to a directory above them read as their text, so walks end
+ancestorlinks=(up-down up-down-trailing dir/link-dir)
+mkrepo s28
+s=$lz/srv/s28
+bytes 'Hello World' >$s/morx
+mkdir -p $s/dir/subdir
+echo ind1 >$s/dir/ind1
+echo ind2 >$s/dir/subdir/ind2
+R s28 add -A
+links=()
+links=($links same-dir-link morx)
+links=($links link-to-dir dir)
+links=($links link-to-link same-dir-link)
+links=($links broken-same-dir-link nope)
+links=($links dir/parent-dir-link ../morx)
+links=($links dir/broken-link-in-dir nope)
+links=($links dir/subdir/grandparent-dir-link ../../morx)
+links=($links dir/subdir/parent-dir-link-to-link ../parent-dir-link)
+links=($links dirlink dir)
+links=($links subdirlink dir/subdir)
+links=($links dir/link-to-child subdir/ind2)
+links=($links link-to-down-link dir/link-to-child)
+links=($links up-down dir/..)
+links=($links up-down-trailing dir/../)
+links=($links up-down-file dir/../morx)
+links=($links up-two-down-file subdirlink/../../morx)
+links=($links loop1 loop2)
+links=($links loop2 loop1)
+links=($links dir/link-dir ..)
+links=($links absolute /etc/passwd)
+links=($links out-of-repo-link ../fleem)
+links=($links out-of-repo-link-dir ..)
+links=($links dir/out-of-repo-link ../../escape)
+links=($links dir/out-of-repo-link-dir ../..)
+links=($links up-up-down-file dir/../../morx)
+links=($links dir/subdir/out-of-repo-link ../../../great-escape)
+links=($links dir/subdir/out-of-repo-link-dir ../../..)
+links=($links dir/subdir/out-of-repo-link-dir-trailing ../../../)
+l=$links
+while(! ~ $#l 0){
+	link s28 $l(1) $l(2)
+	l=$l(3-)
+}
+R s28 commit -q -m links
+c=`{R s28 rev-parse HEAD}
+mnt s28
+m=$lz/mnt/s28
+for(p in $m/HEAD/tree $m/object/$c/tree){
+	l=$links
+	while(! ~ $#l 0){
+		check 'A028 '^$l(1)^' -> '^$l(2) resolves s28 $l(1) $p
+		l=$l(3-)
+	}
+}
+check 'A028 link-to-dir/ind1' same $m/HEAD/tree/link-to-dir/ind1 echo ind1
+check 'A028 dirlink/ind1' same $m/HEAD/tree/dirlink/ind1 echo ind1
+check 'A028 subdirlink/ind2' same $m/HEAD/tree/subdirlink/ind2 echo ind2
+check 'A028 alive' alive s28
+check 'A028 du ends' within 30 eval 'du -a $m/HEAD/tree >$lz/du'
+check 'A028 alive after du' alive s28
+umnt s28
+
+echo @@ A029 symlink laziness @@
+mkrepo s29
+mkdir -p $lz/srv/s29/d $lz/srv/s29/other
+for(i in 1 2 3 4 5){
+	echo file$i >$lz/srv/s29/d/f$i
+	echo other$i >$lz/srv/s29/other/o$i
+}
+R s29 add -A
+for(i in 1 2 3 4 5)
+	link s29 d/l$i f$i
+link s29 d/otherlink ../other
+R s29 commit -q -m links
+mnt s29
+m=$lz/mnt/s29/HEAD/tree
+test -d $m
+check 'A029 listing with links is one fetch' delta s29 1 ls -l $m/d
+lens $m/d | grep '^l' >$lz/got
+R s29 ls-tree -l HEAD:d | awk '$5 ~ /^f/ { sub(/^f/, "l", $5); print $5, $4 }' | sort >$lz/want
+check 'A029 links have the length of their targets' cmp $lz/got $lz/want
+check 'A029 link read' delta s29 0 cat $m/d/l3
+check 'A029 link content' same $m/d/l3 echo file3
+check 'A029 dir through a link' delta s29 1 ls -l $m/d/otherlink
+check 'A029 file through a link' same $m/d/otherlink/o4 echo other4
+umnt s29
+
+finish
