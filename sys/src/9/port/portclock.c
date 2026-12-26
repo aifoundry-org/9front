@@ -163,7 +163,7 @@ hzclock(Ureg *ur)
 	if(active.exiting)
 		exit(panicking);
 
-	if(m->machno == 0)
+	if(m->machno == bootmachno)
 		checkalarms();
 
 	if(up && up->state == Running){
@@ -260,11 +260,11 @@ addclock0link(void (*f)(void), int ms)
 	nt->tt = nil;
 	nt->tf = (void (*)(Ureg*, Timer*))f;
 
-	ilock(&timers[0]);
-	when = tadd(&timers[0], nt);
+	ilock(&timers[bootmachno]);
+	when = tadd(&timers[bootmachno], nt);
 	if(when)
 		timerset(when);
-	iunlock(&timers[0]);
+	iunlock(&timers[bootmachno]);
 	return nt;
 }
 

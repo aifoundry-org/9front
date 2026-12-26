@@ -819,6 +819,7 @@ enum
 
 extern	Conf	conf;
 extern	char*	conffile;
+extern	int	bootmachno;	/* Mach index of the boot cpu */
 extern	int	cpuserver;
 extern	Dev*	devtab[];
 extern	char*	eve;

@@ -81,9 +81,10 @@ confinit(void)
 	sys->nonline = 1;		/* the boot cpu; secondaries bump this */
 
 	/*
-	 * Default to every hart the DTB lists (hartcnt, counted in bootargs.c);
+	 * Default to every DT-enabled hart (hartcnt, counted in bootargs.c);
 	 * *ncpu is the opt-out to pin a smaller count, e.g. *ncpu=1.  Falls back
-	 * to uniprocessor if the DTB gave us no cpu nodes.
+	 * to uniprocessor if the DTB gave us no cpu nodes.  This is a count,
+	 * not the highest machno: Mach and stacks are indexed by hart id.
 	 */
 	conf.nmach = hartcnt > 0? hartcnt: 1;
 	if(p = getconf("*ncpu"))
@@ -213,20 +214,21 @@ void
 main(u64int hartid, uintptr dtb)
 {
 	extern uintptr dtbphys;
+	extern uchar cpustack[MAXMACH][CPUSTACKSIZE];
 
 	dtbphys = dtb;
 
 	if(!once){
 		/*
-		 * Zero every per-cpu Mach page, not just cpu0's.  The Mach
+		 * Zero every per-cpu Mach page, not just the boot hart's.  The Mach
 		 * pages stack downward from just below KTZERO (MACHADDR(n) =
 		 * KTZERO-(n+1)*MACHSIZE), so MACHP(0) is the highest and
 		 * MACHP(MAXMACH-1) the lowest.  These pages aren't in bss, and
 		 * cpumain (l.s) doesn't clear them, so a secondary hart would
 		 * otherwise start on a garbage Mach (e.g. m->ilockdepth != 0,
-		 * panicking in sched()).  Safe here: cpu0's boot stack and
-		 * L1TOP live below MACHADDR(MAXMACH-1), and no secondary has
-		 * started yet (mpinit() runs much later).
+		 * panicking in sched()).  Safe here: L1TOP lives below
+		 * MACHADDR(MAXMACH-1), and no secondary has started yet
+		 * (mpinit() runs much later).
 		 */
 		memset(MACHP(MAXMACH-1), 0, KTZERO-(uintptr)MACHP(MAXMACH-1));
 	}
@@ -249,8 +251,15 @@ main(u64int hartid, uintptr dtb)
 		}
 		vfy = 0;
 	}
-	memset(edata, 0, end - edata);		/* zero bss */
-	m->hartid = hartid;
+	/*
+	 * Zero bss, except cpustack: the boot stack is in cpustack[hartid]
+	 * (l.s _start); stacks don't need to be zeroed.
+	 */
+	memset(edata, 0, (uchar*)cpustack - (uchar*)edata);
+	memset(cpustack + nelem(cpustack), 0,
+		(uchar*)end - (uchar*)(cpustack + nelem(cpustack)));
+	m->machno = hartid;
+	bootmachno = hartid;
 	machinit();
 #ifdef XXX
 	if(m->machno){
@@ -262,7 +271,7 @@ main(u64int hartid, uintptr dtb)
 		synccycles();
 		timersinit();
 		mmu1init();
-		m->ticks = MACHP(0)->ticks;
+		m->ticks = MACHP(bootmachno)->ticks;
 		schedinit();
 		return;
 	}
@@ -281,8 +290,8 @@ main(u64int hartid, uintptr dtb)
 	print("\nPlan 9\n");
 	print("hartid %ulld dtb %p conf.mem[0].base %p, conf.mem[0].limit %p, conf.mem[0].npage %lud\n", hartid, dtb, conf.mem[0].base, conf.mem[0].limit, conf.mem[0].npage);
 #ifdef xxx
-	trapinit(); print("DONE 	trapinit();\n");
-	fpuinit(); print("DONE 	fpuinit();\n");
+	trapinit(); print("DONE \ttrapinit();\n");
+	fpuinit(); print("DONE \tfpuinit();\n");
 #endif
 	socidentify();		/* must precede intrinit: sets soc.plic */
 	intrinit();
@@ -308,7 +317,7 @@ main(u64int hartid, uintptr dtb)
 	u64int cm = rdstimecmp();
 	print("tm %#llx cm %#llx\n", tm, cm);
 	mmu1init();
-	cpuinit(0);
+	cpuinit(m->machno);
 	/*
 	 * cpuinit() does clockoff() (clears Stie) as its last timer act, and
 	 * for the boot cpu it runs AFTER timersinit(), so unlike a secondary
@@ -327,7 +336,7 @@ exit(int)
 {
 	splhi();
 	/* TODO: cpushutdown() to halt other harts cleanly via SBI HSM */
-	if(m->machno == 0){
+	if(m->machno == bootmachno){
 		/* clear secrets */
 		zeroprivatepages();
 		poolreset(secrmem);
@@ -348,7 +357,7 @@ void
 poweroff(void)
 {
 	splhi();
-	if(m->machno == 0){
+	if(m->machno == bootmachno){
 		/* clear secrets */
 		zeroprivatepages();
 		poolreset(secrmem);
@@ -395,8 +404,8 @@ reboot(void*p, void *code, ulong size)
 	panic("reboot");
 #ifdef XXX
 	writeconf();
-	while(m->machno != 0){
-		procwired(up, 0);
+	while(m->machno != bootmachno){
+		procwired(up, bootmachno);
 		sched();
 	}
 

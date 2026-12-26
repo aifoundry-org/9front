@@ -111,7 +111,7 @@ trimcaps(void)
 	Caphash *t;
 
 	while((t = capalloc.first) != nil){
-		if(capalloc.nhash < Maxhash && TK2SEC(MACHP(0)->ticks - t->ticks) < Timeout)
+		if(capalloc.nhash < Maxhash && TK2SEC(MACHP(bootmachno)->ticks - t->ticks) < Timeout)
 			break;
 		capalloc.nhash--;
 		capalloc.first = t->next;
@@ -155,7 +155,7 @@ addcap(uchar *hash)
 	p = secalloc(sizeof *p);
 	memmove(p->hash, hash, Hashlen);
 	p->next = nil;
-	p->ticks = MACHP(0)->ticks;
+	p->ticks = MACHP(bootmachno)->ticks;
 
 	qlock(&capalloc);
 

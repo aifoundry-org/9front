@@ -13,6 +13,6 @@
 void
 l2init(void)
 {
-	if(m->machno == 0)
+	if(m->machno == bootmachno)
 		print("l2init: no Zicbom; fences only, not DMA-safe\n");
 }

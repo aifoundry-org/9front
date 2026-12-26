@@ -763,7 +763,7 @@ if (0)sbiputc('-');
 		// clockintr = intr(ureg, cp);
 		panic("traplocalintr: handed an external interrupt");
 	case 0:					/* probably NMI */
-		if(m->machno == 0)
+		if(m->machno == bootmachno)
 			panic("NMI @ %#p", ureg->pc);
 		else {
 			iprint("nmi: cpu%d: PC %#p\n", m->machno, ureg->pc);
@@ -996,7 +996,7 @@ noted(Ureg *ureg, Ureg *nureg, int arg0)
 void clearipi(void)
 {
 	if(nosbi || soc.ipiclint)
-		m->clint->msip[m->hartid] = 0;
+		m->clint->msip[m->machno] = 0;
 	else
 		sbiclearipi();		/* legacy SBI: clears our SSIP */
 	coherence();

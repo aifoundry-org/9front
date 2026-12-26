@@ -161,7 +161,7 @@ wifitx(Wifi *wifi, Wnode *wn, Block *b)
 	Wifipkt *w;
 	uint seq;
 
-	wn->lastsend = MACHP(0)->ticks;
+	wn->lastsend = MACHP(bootmachno)->ticks;
 
 	seq = incref(&wifi->txseq);
 	seq <<= 4;
@@ -431,7 +431,7 @@ setstatus(Wifi *wifi, Wnode *wn, char *new)
 		print("#l%d: status %E: %.12ld %.12ld: %s -> %s (from pc=%#p)\n",
 			wifi->ether->ctlrno, 
 			wn->bssid, 
-			TK2MS(MACHP(0)->ticks), TK2MS(MACHP(0)->ticks - wn->lastsend),
+			TK2MS(MACHP(bootmachno)->ticks), TK2MS(MACHP(bootmachno)->ticks - wn->lastsend),
 			old, new,
 			getcallerpc(&wifi));
 }
@@ -640,7 +640,7 @@ wifiproc(void *arg)
 			/* encrypted */
 			if((wn = nodelookup(wifi, w->a2, 0)) == nil)
 				continue;
-			wn->lastseen = MACHP(0)->ticks;
+			wn->lastseen = MACHP(bootmachno)->ticks;
 			if((b = wifidecrypt(wifi, wn, b)) != nil){
 				w = (Wifipkt*)b->rp;
 				if(w->fc[1] & 0x40)
@@ -663,14 +663,14 @@ wifiproc(void *arg)
 		case 0x80:	/* beacon */
 			if((wn = nodelookup(wifi, w->a3, 1)) == nil)
 				continue;
-			wn->lastseen = MACHP(0)->ticks;
+			wn->lastseen = MACHP(bootmachno)->ticks;
 			if(b->flag & Btimestamp)
 				wn->rs = getts(b->rp - 8);
 			b->rp += wifihdrlen(w);
 			recvbeacon(wifi, wn, b->rp, BLEN(b));
 
 			if(wifi->bss == nil
-			&& TK2MS(MACHP(0)->ticks - wn->lastsend) > 1000
+			&& TK2MS(MACHP(bootmachno)->ticks - wn->lastsend) > 1000
 			&& goodbss(wifi, wn)){
 				setstatus(wifi, wn, Sconn);
 				sendauth(wifi, wn);
@@ -683,7 +683,7 @@ wifiproc(void *arg)
 			continue;
 		if((wn = nodelookup(wifi, w->a3, 0)) == nil)
 			continue;
-		wn->lastseen = MACHP(0)->ticks;
+		wn->lastseen = MACHP(bootmachno)->ticks;
 		if(b->flag & Btimestamp)
 			wn->rs = getts(b->rp - 8);
 		switch(w->fc[0] & 0xf0){
@@ -812,7 +812,7 @@ Scan:
 		wifiprobe(wifi, &wnscan);
 		do {
 			tsleep(&up->sleep, return0, 0, 200);
-			now = MACHP(0)->ticks;
+			now = MACHP(bootmachno)->ticks;
 		} while(TK2MS(now-wifi->lastauth) < 1000);
 	}
 
@@ -824,7 +824,7 @@ Scan:
 				ethersetspeed(ether, ((*rate & 0x7f)+3)/4);
 			ethersetlink(ether, 1);
 		}
-		now = MACHP(0)->ticks;
+		now = MACHP(bootmachno)->ticks;
 		if(wn->status != Sneedauth && TK2SEC(now - wn->lastseen) > 20
 		|| goodbss(wifi, wn) == 0){
 			wifideauth(wifi, wn);
@@ -868,7 +868,7 @@ wifiattach(Ether *ether, void (*transmit)(Wifi*, Wnode*, Block*))
 	wifi->essid[0] = 0;
 	memmove(wifi->bssid, ether->bcast, Eaddrlen);
 
-	wifi->lastauth = MACHP(0)->ticks;
+	wifi->lastauth = MACHP(bootmachno)->ticks;
 
 	snprint(name, sizeof(name), "#l%dwifi", ether->ctlrno);
 	kproc(name, wifiproc, wifi);
@@ -1137,7 +1137,7 @@ wifistat(Wifi *wifi, char *p, char *e)
 		p = seprint(p, e, "bssid: %E\n", wifi->bssid);
 	}
 
-	now = MACHP(0)->ticks;
+	now = MACHP(bootmachno)->ticks;
 	for(wn = wifi->node; wn != &wifi->node[nelem(wifi->node)]; wn++){
 		if(wn->lastseen == 0)
 			continue;
