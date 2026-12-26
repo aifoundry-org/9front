@@ -133,8 +133,8 @@ dtracyinit(void)
 {
 	dtracyen = getconf("*dtracy") != nil;
 	if(!dtracyen) return;
-	machlocks = smalloc(sizeof(Lock) * conf.nmach);
-	dtinit(conf.nmach);
+	machlocks = smalloc(sizeof(Lock) * MAXMACH);
+	dtinit(MAXMACH);
 }
 
 static Chan*

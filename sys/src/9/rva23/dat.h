@@ -193,12 +193,12 @@ struct PMMU
  *	machno, bootmachmode - rebootcode
  *	splpc		- splhi, spllo, splx
  *	proc, regsave	- strap, mtrap
- *	online, hartid	- start
+ *	online		- start
  * changes here must be synchronised with byte offsets in riscv64ladd.h.
  */
 struct Mach
 {
-	int	machno;			/* physical id of processor */
+	int	machno;			/* hart id of processor */
 	uintptr	splpc;			/* pc of last caller to splhi */
 	Proc*	proc;			/* current process on this processor */
 	uintptr	regsave[2*5+1];	/* 24 (super mach)×(r2 r3 r4 r6 r9), mach r5 */
@@ -209,7 +209,6 @@ struct Mach
 		uvlong	*stimecmp; /* 112 clint's stimecmp for this hart */
 	};
 	int	online;		/* 120 flag: actually enabled */
-	int	hartid;		/* 124 riscv cpu id; often not machno */
 	Clint	*clint;		/* 128 currently-valid address */
 	uintptr	_consuart;	/* 136 " */
 	uchar	bootmachmode;	/* 144 flag: machine mode at boot time */

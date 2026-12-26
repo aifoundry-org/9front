@@ -283,8 +283,8 @@ USED(lvl);
 USED(vaddr);
 USED(len);
 #ifdef xxx
-	if (lvl == 2 && soc.pl2caches[m->hartid] != 0)
-		pl2cachedwbinvse((L2cache *)soc.pl2caches[m->hartid], vaddr, len);
+	if (lvl == 2 && soc.pl2caches[m->machno] != 0)
+		pl2cachedwbinvse((L2cache *)soc.pl2caches[m->machno], vaddr, len);
 	else
 		l2cachejustflush(l2c, 0, vaddr, len);
 #endif
@@ -377,7 +377,7 @@ cpuinit(int cpu)
 	sys->machptr[cpu] = m;		/* publish for other cpus */
 	aadd(&sys->nmach, 1);
 
-	hartst = &harts[m->hartid];
+	hartst = &harts[m->machno];
 	hartst->state = Hstarted;	/* i must be running */
 	hartst->running = 1;
 	coherence();
@@ -582,7 +582,7 @@ clocksanity(void)
 		panic("clint clock not interrupting");
 	timerset(0);
 
-	if (m->machno == 0)
+	if (m->machno == bootmachno)
 		if (timebase >= 1000000 && timebase % 1000000 == 0)
 			print("clint timebase: %,lld MHz\n", timebase/1000000);
 		else
@@ -742,7 +742,7 @@ idlewake(void)
 	 */
 	imminent = rdtime() + sys->nsthresh;
 	nonline = sys->nonline;
-	nmach = conf.nmach;
+	nmach = MAXMACH;
 	startcpu = cpu = WRAPCPU(currcpu, nmach);
 
 	left = nrdy;
@@ -753,9 +753,8 @@ idlewake(void)
 
 	/*
 	 * if a cpu is awaiting an ipi (or other interrupt) and doesn't
-	 * have an imminent clock interrupt, wake it.
-	 * on-line cpus need not be 0 — nonline-1 (cpu0 is the lowest
-	 * hart SBI starts), but only they set ipiwait.
+	 * have an imminent clock interrupt, wake it.  only online cpus
+	 * set ipiwait; scan all Mach slots because ids may be sparse.
 	 */
 	hartbm = 0;
 	while (left > 0) {
@@ -765,9 +764,9 @@ idlewake(void)
 		    amoswapw(&mp->ipiwait, 0) != 0) {
 			/* next clock intr not soon & no ipi yet sent */
 			if (nosbi)
-				clintipitohart(mp->hartid);
+				clintipitohart(mp->machno);
 			else
-				hartbm |= 1ull << mp->hartid;
+				hartbm |= 1ull << mp->machno;
 			left--;
 			currcpu = cpu;
 		}
@@ -792,7 +791,7 @@ gethartstate(int hart)
 	vlong state;
 	Hart *hartst;
 
-	if (m->hartid == hart)
+	if (m->machno == hart)
 		return Hstarted;		/* never query my own state */
 	state = sbihartstatus(hart);
 	if (state >= 0) {
@@ -818,9 +817,9 @@ hartstatesinit(void)
 	int hart, state;
 	Hart *hartst;
 
-	assert(m->machno == 0);
+	assert(m->machno == bootmachno);
 	for (hart = soc.hobbled; hart < HARTMAX; hart++) {
-		if (m->hartid == hart)
+		if (m->machno == hart)
 			continue;		/* never query my own state */
 		state = sbihartstatus(hart);
 		if (state < 0)
@@ -828,7 +827,7 @@ hartstatesinit(void)
 		hartst = &harts[hart];
 		if (hartst->havestate)
 			continue;
-		hartst->state = (hart == m->hartid? Hstarted: Hstopped);
+		hartst->state = (hart == m->machno? Hstarted: Hstopped);
 		hartst->running = hartst->state == Hstarted;
 		coherence();
 		hartst->havestate = 1;
@@ -891,13 +890,12 @@ stophart(int hart, int state)
  * if sbi started multiple harts, what address would it start them at?
  * stopped cpus will not be waiting but need to be started.
  *
- * simulate the non-hsm near-simultaneous start up of all harts
- * except 0 if it's hobbled (for running and managing the others).
+ * Mach, cpustack and active.machs[] are indexed by hart id (m->machno).
  */
 void
 hsmstartall(void)
 {
-	int hart, state;
+	int hart, state, n;
 	Hart *hartst;
 
 	// hartstatesinit();
@@ -912,8 +910,8 @@ hsmstartall(void)
 		state = (hartst->havestate? hartst->state: -1);
 		if (state < 0)
 			continue;
-		/* cpu0's sbi hart state doesn't matter; we don't start it. */
-		if (hart != m->hartid &&
+		/* the boot hart's sbi hart state doesn't matter; we don't start it. */
+		if (hart != m->machno &&
 		    (state == Hstarted) != hartst->running) {
 			iprint("sbi status for hart %d (%s) is wrong; "
 				"it's %srunning this kernel\n", hart,
@@ -924,11 +922,13 @@ hsmstartall(void)
 	}
 
 	/*
-	 * start any stopped harts, up to *ncpu of them.  We index Mach by hartid,
-	 * and on platforms we've tested so far, K1 hart ids are contiguous from 0.
+	 * start any stopped harts, up to *ncpu of them.
 	 */
-	for (hart = soc.hobbled; hart < HARTMAX && hart < conf.nmach; hart++) {
-		if (hart == m->hartid) {
+	n = 1;
+	for (hart = soc.hobbled; hart < HARTMAX && n < conf.nmach; hart++) {
+		if(hart >= MAXMACH)
+			continue;
+		if (hart == m->machno) {
 			iprint("hart %d is me, already running\n", hart);
 			continue;
 		}
@@ -956,16 +956,17 @@ hsmstartall(void)
 				continue;
 			}
 		iprint("sbi started hart %d; ", hart);
+		n++;
 		/* give time to start & bump hartcnt; stagger startups */
 		delay(250);
 	}
 }
 
 /*
- * Dedicated scheduler/trap stacks for secondary harts, indexed by hartid.
- * cpumain (l.s) sets each secondary's SP to the top of its slot instead of
- * its 8K Mach page.  cpu0 is unaffected (it stacks at MACHADDR(MAXMACH), set
- * in _start), so cpustack[0] is unused.
+ * Dedicated scheduler/trap stacks, indexed by hart id (== machno).  _start
+ * (l.s) gives the boot hart cpustack[hartid], and cpumain gives each
+ * secondary hart the top of its own slot, rather than stacking in the 8K
+ * Mach page.
  */
 uchar cpustack[MAXMACH][CPUSTACKSIZE];
 
@@ -976,38 +977,32 @@ uchar cpustack[MAXMACH][CPUSTACKSIZE];
  * join the scheduler, then schedinit() and don't return.
  */
 void
-cpustart(int hartid)
+cpustart(uvlong hartid)
 {
 	Hart *hartst;
 
-	/*
-	 * We index Mach and active.machs[] by hartid, which is only valid
-	 * for the contiguous low hart ids we actually support.  A hart id
-	 * SBI reports out of range would corrupt those arrays, so park it.
-	 */
-	if(hartid < 0 || hartid >= MAXMACH){
+	if(hartid >= MAXMACH){
 		for(;;)
 			wfi();
 	}
 	m->machno = hartid;
-	m->hartid = hartid;
-	m->cpumhz = MACHP(0)->cpumhz;	/* calibrate runs on cpu0 only */
+	m->cpumhz = MACHP(bootmachno)->cpumhz;	/* calibrate runs on boot hart */
 	/* prefer the stable Mach copy over the local param past here */
 	machinit();			/* stvec + active.machs[machno] */
 	mmu1init();			/* our own mmutop; loads satp */
-	cpuinit(m->hartid);		/* plic context, entropy; clears Stie */
+	cpuinit(m->machno);		/* plic context, entropy; clears Stie */
 	m->clockintrsok = 1;
 	setsie(Ssie);			/* accept cross-cpu ipis for idlewake */
 	timersinit();			/* per-cpu HZ clock; arms our timer */
 
-	hartst = &harts[m->hartid];
+	hartst = &harts[m->machno];
 	hartst->running = 1;
 	hartst->state = Hstarted;
 	coherence();
 	hartst->havestate = 1;
 	aadd(&sys->nonline, 1);		/* now eligible for idlewake() */
 
-	iprint("cpu%d: hart %d online\n", m->machno, m->hartid);
+	iprint("cpu%d online\n", m->machno);
 	schedinit();			/* runs procs; never returns */
 }
 
@@ -1027,8 +1022,8 @@ vlong
 archhz(void)
 {
 	l2init();		/* may be private l2 caches per hart */
-	if(m->machno != 0)
-		return sys->machptr[0]->cpuhz; /* cpus have to be ~identical */
+	if(m->machno != bootmachno)
+		return sys->machptr[bootmachno]->cpuhz; /* cpus have to be ~identical */
 	/* meanwhile, other cpus are spinning */
 	return cpuhz;
 }
@@ -1046,7 +1041,7 @@ haveinstr(void *fn, uintptr arg)
 static void
 prcpuchar(void)
 {
-	print("hart %d", m->hartid);
+	print("hart %d", m->machno);
 }
 
 static void
@@ -1083,7 +1078,7 @@ cpuidprint(void)
 	ulong isa, misa;	/* misa extension bits fit in low long */
 	Cpu *cpu;
 
-	if(m->machno != 0) {
+	if(m->machno != bootmachno) {
 		prcpuhartctxt();
 		return;			/* cpus have to be ~identical */
 	}
@@ -1232,7 +1227,7 @@ microdelay(int microsecs)
 	now = rdtime();
 	t = now + microsecs * clintsperµs;	/* target in clint ticks */
 	/* when islo(), cpu0 clock interrupts will restart the dog */
-	if (islo() || m == nil || m->machno != 0 ||
+	if (islo() || m == nil || m->machno != bootmachno ||
 	    !watchdogon || watchdog == nil) {
 		while (rdtime() < t)
 			pause();

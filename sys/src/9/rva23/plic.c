@@ -45,7 +45,7 @@ plicinit(void)
 	if(soc.nplicsrc == 0 || soc.nplicsrc >= Maxsrc)
 		panic("plic: riscv,ndev %ud", soc.nplicsrc);
 	if(soc.plicsctx < 0)
-		panic("plic: no S-mode context for hart %d", m->hartid);
+		panic("plic: no S-mode context for hart %d", m->machno);
 	nsrc = soc.nplicsrc + 1;
 	sctx = soc.plicsctx;
 	size = soc.plicsize;

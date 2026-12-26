@@ -860,7 +860,7 @@ cachelookup(Bridge *b, uchar d[Eaddrlen], ushort vid)
 
 	for(p = cacheent(b, d, vid), e = p+CacheLook; p < e; p++) {
 		if(p->vid == vid && memcmp(d, p->d, Eaddrlen) == 0) {
-			sec = TK2SEC(MACHP(0)->ticks);
+			sec = TK2SEC(MACHP(bootmachno)->ticks);
 			if(sec >= p->expire)
 				break;
 			p->expire = sec + CacheTimeout;
@@ -895,7 +895,7 @@ cacheenter(Bridge *b, uchar d[Eaddrlen], int portid, ushort vid)
 		log(b, Logcache, "bumping from cache: %E %ud %d\n", pp->d, pp->vid, pp->portid);
 Update:
 	log(b, Logcache, "adding to cache: %E %ud %d\n", d, vid, portid);
-	sec = TK2SEC(MACHP(0)->ticks);
+	sec = TK2SEC(MACHP(bootmachno)->ticks);
 	pp->expire = sec + CacheTimeout;
 	pp->vid = vid;
 	pp->portid = portid;
@@ -941,7 +941,7 @@ cachedump(Bridge *b)
 	p = buf;
 	ep = buf + n;
 
-	sec = TK2SEC(MACHP(0)->ticks);
+	sec = TK2SEC(MACHP(bootmachno)->ticks);
 	off = seconds() - sec;
 
 	for(c = b->cache; c < e; c++){
