@@ -81,7 +81,7 @@ confinit(void)
 	sys->nonline = 1;		/* the boot cpu; secondaries bump this */
 
 	/*
-	 * Default to every hart the DTB lists (hartcnt, counted in bootargs.c);
+	 * Default to every DT-enabled hart (hartcnt, counted in bootargs.c);
 	 * *ncpu is the opt-out to pin a smaller count, e.g. *ncpu=1.  Falls back
 	 * to uniprocessor if the DTB gave us no cpu nodes.  This is a count,
 	 * not the highest machno: Mach and stacks are indexed by hart id.

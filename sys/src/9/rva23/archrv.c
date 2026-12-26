@@ -818,7 +818,9 @@ hartstatesinit(void)
 	Hart *hartst;
 
 	assert(m->machno == bootmachno);
-	for (hart = soc.hobbled; hart < HARTMAX; hart++) {
+	for (hart = 0; hart < HARTMAX; hart++) {
+		if(!hartenabled[hart])
+			continue;
 		if (m->machno == hart)
 			continue;		/* never query my own state */
 		state = sbihartstatus(hart);
@@ -839,8 +841,9 @@ getallhartstates(void)
 {
 	int hart;
 
-	for (hart = soc.hobbled; hart < HARTMAX; hart++)
-		gethartstate(hart);
+	for (hart = 0; hart < HARTMAX; hart++)
+		if(hartenabled[hart])
+			gethartstate(hart);
 }
 
 static void
@@ -891,6 +894,8 @@ stophart(int hart, int state)
  * stopped cpus will not be waiting but need to be started.
  *
  * Mach, cpustack and active.machs[] are indexed by hart id (m->machno).
+ * Disabled DT cpu nodes and harts without an S-mode PLIC context are
+ * not started.
  */
 void
 hsmstartall(void)
@@ -903,9 +908,11 @@ hsmstartall(void)
 
 	/*
 	 * print incorrect sbi states, ensure other harts are stopped.
-	 * skip possibly weird management hart(s).
+	 * skip disabled harts and the boot hart.
 	 */
-	for (hart = soc.hobbled; hart < HARTMAX; hart++) {
+	for (hart = 0; hart < HARTMAX; hart++) {
+		if(!hartenabled[hart])
+			continue;
 		hartst = &harts[hart];
 		state = (hartst->havestate? hartst->state: -1);
 		if (state < 0)
@@ -925,8 +932,8 @@ hsmstartall(void)
 	 * start any stopped harts, up to *ncpu of them.
 	 */
 	n = 1;
-	for (hart = soc.hobbled; hart < HARTMAX && n < conf.nmach; hart++) {
-		if(hart >= MAXMACH)
+	for (hart = 0; hart < HARTMAX && n < conf.nmach; hart++) {
+		if(!hartenabled[hart] || hart >= MAXMACH)
 			continue;
 		if (hart == m->machno) {
 			iprint("hart %d is me, already running\n", hart);
