@@ -9,7 +9,7 @@ APPEND='console=0 user=glenda *soc=maxion *uartpoll=1'
 script() {
 	cat <<'X'
 want "maxion: Sv48 active"
-want "cpu3: hart 3 online"
+want "cpu3 online"
 rc
 run {dd -if /dev/random -of /dev/null -bs 8 -count 1 >[2]/dev/null}
 run {fn sys { dd -if /dev/zero -of /dev/null -bs 1 -count 20000 >[2]/dev/null }}

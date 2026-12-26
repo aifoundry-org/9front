@@ -1020,7 +1020,7 @@ procread(Chan *c, void *va, long n, vlong off)
 			p->text, p->user, sps,
 			tk2ms(p->time[TUser]),
 			tk2ms(p->time[TSys]),
-			tk2ms(MACHP(0)->ticks - p->time[TReal]),
+			tk2ms(MACHP(bootmachno)->ticks - p->time[TReal]),
 			tk2ms(p->time[TCUser]),
 			tk2ms(p->time[TCSys]),
 			tk2ms(p->time[TCReal]),

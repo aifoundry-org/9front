@@ -1221,7 +1221,7 @@ finishdtbintc(void)
 				soc.plic = (uchar*)(uintptr)ic->base;
 				soc.plicsize = ic->size;
 				soc.nplicsrc = ic->nsrc;
-				soc.plicsctx = plicsctx(ic, m->hartid);
+				soc.plicsctx = plicsctx(ic, m->machno);
 				return;
 			}
 		}

@@ -454,7 +454,7 @@ mousewrite(Chan *c, void *va, long n, vlong)
 		b = strtol(p, &p, 0);
 		msec = (ulong)strtoll(p, 0, 0);
 		if(msec == 0)
-			msec = TK2MS(MACHP(0)->ticks);
+			msec = TK2MS(MACHP(bootmachno)->ticks);
 
 		/* exclude wheel */
 		z = b & (8|16);
@@ -493,7 +493,7 @@ mousewrite(Chan *c, void *va, long n, vlong)
 		if(*p == 0)
 			error(Eshort);
 		pt.y = strtol(p, 0, 0);
-		absmousetrack(pt.x, pt.y, mouse.buttons, TK2MS(MACHP(0)->ticks));
+		absmousetrack(pt.x, pt.y, mouse.buttons, TK2MS(MACHP(bootmachno)->ticks));
 		return n;
 	}
 
@@ -676,7 +676,7 @@ lastmousems(void)
 	static ulong lasttick;
 	ulong t, d;
 
-	t = MACHP(0)->ticks;
+	t = MACHP(bootmachno)->ticks;
 	d = t - lasttick;
 	lasttick = t;
 	return TK2MS(d);
@@ -714,7 +714,7 @@ m3mouseputc(Queue*, int c)
 			/* an extra byte gets sent for the middle button */
 			middle = (c&0x20) ? 2 : 0;
 			newbuttons = (mouse.buttons & ~2) | middle;
-			mousetrack(0, 0, newbuttons, TK2MS(MACHP(0)->ticks));
+			mousetrack(0, 0, newbuttons, TK2MS(MACHP(bootmachno)->ticks));
 			return 0;
 		}
 	}
@@ -725,7 +725,7 @@ m3mouseputc(Queue*, int c)
 		dx = (x>>8) | msg[1];
 		x = (msg[0]&0xc)<<12;
 		dy = (x>>8) | msg[2];
-		mousetrack(dx, dy, newbuttons, TK2MS(MACHP(0)->ticks));
+		mousetrack(dx, dy, newbuttons, TK2MS(MACHP(bootmachno)->ticks));
 	}
 	return 0;
 }
@@ -764,7 +764,7 @@ m5mouseputc(Queue*, int c)
 			| ( msg[3] == 0x10 ? 0x02 :
 			    msg[3] == 0x0f ? ScrollUp :
 			    msg[3] == 0x01 ? ScrollDown : 0 );
-		mousetrack(dx, dy, newbuttons, TK2MS(MACHP(0)->ticks));
+		mousetrack(dx, dy, newbuttons, TK2MS(MACHP(bootmachno)->ticks));
 	}
 	return 0;
 }
@@ -792,7 +792,7 @@ mouseputc(Queue*, int c)
 		newbuttons = b[((msg[0]&7)^7)];
 		dx = msg[1]+msg[3];
 		dy = -(msg[2]+msg[4]);
-		mousetrack(dx, dy, newbuttons, TK2MS(MACHP(0)->ticks));
+		mousetrack(dx, dy, newbuttons, TK2MS(MACHP(bootmachno)->ticks));
 	}
 	return 0;
 }
