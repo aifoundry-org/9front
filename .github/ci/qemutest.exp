@@ -30,9 +30,9 @@ proc wantnot {s t} {
 	}
 }
 
-# boot to a ramdisk shell
+# boot to a ramdisk shell; kernel messages can interrupt "bootargs is"
 proc rc {} {
-	want "bootargs is"
+	want "local!device)"
 	send "!rc\r"
 	want "% "
 }
