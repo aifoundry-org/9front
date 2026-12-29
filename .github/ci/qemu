@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 # ROOT, KERNEL, MEM (e.g. 512M), SMP, SERIAL and SERVICE override the defaults.
 set -e
-cd "$(dirname "$0")/../.."
+# the root is two levels up from this script, not from a link to it
+self=$0
+while [ -L "$self" ]; do
+	link=$(readlink "$self")
+	case $link in
+	/*)	self=$link ;;
+	*)	self=$(dirname "$self")/$link ;;
+	esac
+done
+cd "$(dirname "$self")/../.."
 
 root=${ROOT:-$PWD}
 mem=${MEM:-512M}
