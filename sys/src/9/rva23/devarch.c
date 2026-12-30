@@ -330,13 +330,13 @@ archreset(void)
 	cacheflush();
 	spllo();
 	delay(20);
-	if (m->machno == 0 && prstackmax)
+	if (m->machno == bootmachno && prstackmax)
 		prstackmax();
 	delay(20);
 iprint("arch-specific reset...");
 	if(socmod != nil && socmod->reset != nil)
 		socmod->reset();
-	if (!nosbi && m->machno == 0) {
+	if (!nosbi && m->machno == bootmachno) {
 		if (soc.havesbisrst) {
 			iprint("sbi cold reboot...");
 			delay(20);
@@ -391,7 +391,7 @@ mpshutdown(void)
 
 		panic("implement all this mpshutdown jazz");
 #ifdef xxx
-	if(m->machno == 0) {
+	if(m->machno == bootmachno) {
 		static QLock mpshutdownlock;
 
 		qlock(&mpshutdownlock);

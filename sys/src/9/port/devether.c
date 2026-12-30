@@ -155,7 +155,7 @@ etherrtrace(Netfile* f, Etherpkt* pkt, int len)
 		return;
 	memmove(bp->wp, pkt, len < 64 ? len : 64);
 	if(f->type != -2){
-		u32int ms = TK2MS(MACHP(0)->ticks);
+		u32int ms = TK2MS(MACHP(bootmachno)->ticks);
 		bp->wp[58] = len>>8;
 		bp->wp[59] = len;
 		bp->wp[60] = ms>>24;

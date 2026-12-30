@@ -15,6 +15,7 @@ enum {
 
 int	schedgain = 30;	/* units in seconds */
 int	nrdy;
+int	bootmachno;	/* Mach index of the boot cpu */
 
 static void updatecpu(Proc*);
 static int reprioritize(Proc*);
@@ -241,7 +242,7 @@ void
 hzsched(void)
 {
 	/* once a second, rebalance will reprioritize ready procs */
-	if(m->machno == 0)
+	if(m->machno == bootmachno)
 		rebalance();
 
 	/* unless preempted, get to run for at least 100ms */
@@ -318,7 +319,7 @@ updatecpu(Proc *p)
 	if(p->edf != nil)
 		return;
 
-	t = MACHP(0)->ticks*Scaling + Scaling/2;
+	t = MACHP(bootmachno)->ticks*Scaling + Scaling/2;
 	n = t - p->lastupdate;
 	if(n == 0)
 		return;
@@ -358,7 +359,7 @@ reprioritize(Proc *p)
 	if(p->fixedpri)
 		return p->basepri;
 
-	load = MACHP(0)->load;
+	load = MACHP(bootmachno)->load;
 	if(load == 0)
 		return p->basepri;
 
@@ -742,7 +743,7 @@ newproc(void)
 	p->affinity = -1;
 	procpriority(p, PriNormal, 0);
 	p->cpu = 0;
-	p->lastupdate = MACHP(0)->ticks*Scaling;
+	p->lastupdate = MACHP(bootmachno)->ticks*Scaling;
 	p->edf = nil;
 
 	return p;
@@ -764,16 +765,19 @@ procwired(Proc *p, int a)
 		p->wired = 0;
 		for(i=0; (pp = proctab(i)) != nil; i++){
 			a = pp->affinity;
-			if(a >= 0 && pp->wired && pp->pid)
+			if(a >= 0 && a < MAXMACH && pp->wired && pp->pid)
 				nwired[a]++;
 		}
-		a = 0;
-		for(i=0; i<conf.nmach; i++)
-			if(nwired[i] < nwired[a])
+		a = bootmachno;
+		for(i=0; i<MAXMACH; i++)
+			if(active.machs[i] && nwired[i] < nwired[a])
 				a = i;
 	} else {
 		/* use the virtual machine requested */
-		a = a % conf.nmach;
+		if(a >= MAXMACH)
+			a %= MAXMACH;
+		if(!active.machs[a])
+			a = bootmachno;
 	}
 	p->affinity = a;
 	p->wired = 1;
@@ -1313,7 +1317,7 @@ pexit(char *exitstr, int freemem)
 		stime = up->time[TSys] + up->time[TCSys];
 		wq->w.time[TUser] = tk2ms(utime);
 		wq->w.time[TSys] = tk2ms(stime);
-		wq->w.time[TReal] = tk2ms(MACHP(0)->ticks - up->time[TReal]);
+		wq->w.time[TReal] = tk2ms(MACHP(bootmachno)->ticks - up->time[TReal]);
 		if(exitstr != nil && exitstr[0])
 			snprint(wq->w.msg, sizeof(wq->w.msg), "%s %lud: %s", up->text, up->pid, exitstr);
 		else
@@ -1505,13 +1509,13 @@ procflushmmu(int firstproc, int lastproc, int (*match)(Proc*, void*), void *a)
 	/*
 	 *  tell all matching processes to flush their mmu's
 	 */
-	memset(await, 0, conf.nmach*sizeof(await[0]));
+	memset(await, 0, sizeof(await));
 	nwait = 0;
 	for(i = firstproc; i <= lastproc && (p = proctab(i)) != nil; i++){
 		if(p->state > New && (*match)(p, a)){
 			p->newtlb = 1;
-			for(nm = 0; nm < conf.nmach; nm++){
-				if(MACHP(nm)->proc == p){
+			for(nm = 0; nm < MAXMACH; nm++){
+				if(active.machs[nm] && MACHP(nm)->proc == p){
 					coherence();
 					ticks[nm] = MACHP(nm)->ticks;
 					if(await[nm] == nil)
@@ -1536,7 +1540,7 @@ procflushmmu(int firstproc, int lastproc, int (*match)(Proc*, void*), void *a)
 
 		sched();
 
-		for(nm = 0; nm < conf.nmach; nm++){
+		for(nm = 0; nm < MAXMACH; nm++){
 			p = await[nm];
 			if(p == nil)
 				continue;
@@ -1649,7 +1653,7 @@ kproc(char *name, void (*func)(void *), void *arg)
 
 	p->insyscall = 1;
 	memset(p->time, 0, sizeof(p->time));
-	p->time[TReal] = MACHP(0)->ticks;
+	p->time[TReal] = MACHP(bootmachno)->ticks;
 	cycles(&p->kentry);
 	p->pcycles = -p->kentry;
 
@@ -1835,7 +1839,7 @@ accounttime(void)
 	m->perf.inintr = 0;
 
 	/* only one processor gets to compute system load averages */
-	if(m->machno != 0)
+	if(m->machno != bootmachno)
 		return;
 
 	/*

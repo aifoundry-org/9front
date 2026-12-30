@@ -43,7 +43,7 @@ enum {
 #define Q3(l, u, t)	((l)<<Typebits+Unitbits | QID(u, t))
 #define UP(d)		((d)->flag & Dup)
 
-#define	Ticks		MACHP(0)->ticks
+#define	Ticks		MACHP(bootmachno)->ticks
 #define	Ms2tk(t)	(((t)*HZ)/1000)
 #define	Tk2ms(t)	(((t)*1000)/HZ)
 

@@ -407,7 +407,7 @@ void
 ipifcoput(Ipifc *ifc, Block *bp, int version, uchar *ip, Routehint *rh)
 {
 	if(ifc->speed){
-		ulong now = MACHP(0)->ticks;
+		ulong now = MACHP(bootmachno)->ticks;
 		int dt = TK2MS(now - ifc->ticks);
 		ifc->ticks = now;
 		ifc->load -= ((vlong)dt * ifc->speed) / 8000;

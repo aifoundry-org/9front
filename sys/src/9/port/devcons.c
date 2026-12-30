@@ -486,7 +486,7 @@ consread(Chan *c, void *buf, long n, vlong off)
 		for(i=0; i<6 && NUMSIZE*i<k+n; i++){
 			l = up->time[i];
 			if(i == TReal)
-				l = MACHP(0)->ticks - l;
+				l = MACHP(bootmachno)->ticks - l;
 			readnum(0, tmp+NUMSIZE*i, NUMSIZE, tk2ms(l), NUMSIZE);
 		}
 		memmove(buf, tmp+k, n);

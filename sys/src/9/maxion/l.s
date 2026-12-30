@@ -14,7 +14,7 @@
 #undef cpumain
 
 TEXT	cpumain(SB), 1, $-4
-	MOV	R10, R12		/* keep hartid across everything */
+	MOV	R10, R12		/* hartid */
 	MOV	$setSB(SB), R3
 
 	/* paging off, the kernel identity-mapped: VA==PA either side */

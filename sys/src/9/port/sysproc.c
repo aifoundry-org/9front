@@ -170,7 +170,7 @@ sysrfork(va_list list)
 
 	p->insyscall = 0;
 	memset(p->time, 0, sizeof(p->time));
-	p->time[TReal] = MACHP(0)->ticks;
+	p->time[TReal] = MACHP(bootmachno)->ticks;
 	p->kentry = up->kentry;
 	p->pcycles = -p->kentry;
 
@@ -1311,9 +1311,9 @@ tsemacquire(Segment *s, long *addr, ulong ms)
 			coherence();
 			if(canacquire(addr))
 				break;
-			t = MACHP(0)->ticks;
+			t = MACHP(bootmachno)->ticks;
 			tsleep(&phore, semawoke, &phore, ms);
-			t = TK2MS(MACHP(0)->ticks - t);
+			t = TK2MS(MACHP(bootmachno)->ticks - t);
 			if(t >= ms){
 				timedout = 1;
 				break;

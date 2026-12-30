@@ -163,6 +163,7 @@ struct Cpuintc {
 static Cpuintc cpuintc[64];
 static int ncpuintc;
 static u32int dtbcurhart;		/* reg of the /cpus/cpu@ node being parsed */
+static int dtbcurhasset;
 
 int
 dtbnuart(void)
@@ -768,9 +769,10 @@ devtreeprop(char *path, char *key, void *val, int len)
 			fbrbase, fbrsize);
 		return;
 	}
-	if(strncmp(path, "/cpus/cpu", 9) == 0 && strcmp(key, "reg") == 0){
-		hartcnt++;		/* count harts the DTB lists (see confinit) */
+	if(strncmp(path, "/cpus/cpu", 9) == 0
+	&& strchr(path+9, '/') == nil && strcmp(key, "reg") == 0){
 		dtbcurhart = len >= 8? beget4(p+4): beget4(p);
+		dtbcurhasset = 1;
 		return;
 	}
 	if(strncmp(path, "/cpus/cpu@", 10) == 0 && strstr(path, "/interrupt-controller") != nil
@@ -1121,6 +1123,7 @@ devtreenode(Devtree *t, uchar *p, char *cp, u32int iparent)
 	p += (n + 4) & ~3;
 	memset(&dtbcur, 0, sizeof dtbcur);
 	memset(&dtbcurirq, 0, sizeof dtbcurirq);
+	dtbcurhasset = 0;
 	dtbcur.ok = 1;
 	for(p = dtbnop(p, e); p+12 <= e && beget4(p) == DtProp; p = dtbnop(p, e)){
 		n = beget4(p+4);
@@ -1134,6 +1137,12 @@ devtreenode(Devtree *t, uchar *p, char *cp, u32int iparent)
 		p += 12 + ((n + 3) & ~3);
 	}
 	dtbmemnode(t->path);
+	if(strncmp(t->path, "/cpus/cpu", 9) == 0
+	&& strchr(t->path+9, '/') == nil
+	&& dtbcurhasset && dtbcur.ok && dtbcurhart < MAXMACH){
+		hartenabled[dtbcurhart] = 1;
+		hartcnt++;		/* enabled harts the DTB lists (see confinit) */
+	}
 	if(dtbcurirq.parent != 0)
 		iparent = dtbcurirq.parent;
 	if(dtbcurirq.ncell > 0 && ndtbirqs < nelem(dtbirqs)){
@@ -1183,6 +1192,28 @@ plicsctx(Dtbintc *ic, u32int hart)
 	return -1;
 }
 
+/*
+ * a hart with no S-mode PLIC context (such as the JH7110's M-only S7)
+ * cannot be a secondary cpu; drop it from the enabled set.
+ */
+static void
+filterplicharts(Dtbintc *ic)
+{
+	int hart;
+
+	if(ic->next <= 0)
+		return;
+	for(hart = 0; hart < HARTMAX; hart++){
+		if(!hartenabled[hart] || hart == m->machno)
+			continue;
+		if(plicsctx(ic, hart) < 0){
+			print("dtb: hart %d has no S-mode PLIC context; ignoring\n", hart);
+			hartenabled[hart] = 0;
+			hartcnt--;
+		}
+	}
+}
+
 /* the APLIC's #interrupt-cells is 2: <source IRQ_TYPE flags> */
 static void
 aplicsense(u32int phandle)
@@ -1221,7 +1252,8 @@ finishdtbintc(void)
 				soc.plic = (uchar*)(uintptr)ic->base;
 				soc.plicsize = ic->size;
 				soc.nplicsrc = ic->nsrc;
-				soc.plicsctx = plicsctx(ic, m->hartid);
+				soc.plicsctx = plicsctx(ic, m->machno);
+				filterplicharts(ic);
 				return;
 			}
 		}
@@ -1419,8 +1451,14 @@ fixconsoleconf(void)
 	for(j = 0; j < ndtbuarts; j++){
 		if(!dtbuarts[j].isconsole)
 			continue;
-		snprint(consoleidx, sizeof consoleidx, "%d",
-			dtbuarts[j].aliasidx >= 0 ? dtbuarts[j].aliasidx : 32 + j);
+		/*
+		 * A console UART with no serialN alias is still the serial
+		 * console; name it eia0 so the conventional console=0 works
+		 * and bootrc's /dev/eia$console exists.
+		 */
+		if(dtbuarts[j].aliasidx < 0)
+			dtbuarts[j].aliasidx = 0;
+		snprint(consoleidx, sizeof consoleidx, "%d", dtbuarts[j].aliasidx);
 		print("bootargsinit: console %q is not a serial index, using eia%s\n",
 			v, consoleidx);
 		confval[i] = consoleidx;

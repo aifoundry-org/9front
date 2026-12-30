@@ -28,7 +28,7 @@ l2init(void)
 	 * /cachedinvse, which silently no-op (coherence() only) when
 	 * soc.havecbo is 0.
 	 */
-	if (m->machno == 0) {
+	if (m->machno == bootmachno) {
 		soc.havecbo = 1;
 		print("l2init: assuming Zicbom (RVA23-mandated cache-block ops)\n");
 	}

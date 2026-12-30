@@ -82,7 +82,7 @@ static Vctl *vctl[Ngintr];
 static uchar srcmode[Ngintr];
 static u32int *regs;
 static uint nsrc;
-static int mhart;		/* APLIC hart index all MSIs are routed to */
+static int mhart;		/* hart id all MSIs are routed to */
 static int storms;		/* aplicirqs in a row that ran out of trips */
 
 void

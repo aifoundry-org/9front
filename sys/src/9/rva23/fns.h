@@ -338,7 +338,7 @@ void mpinit(void);
 void hsmstartall(void);
 void archreset(void);
 void wfi(void);
-void cpustart(int);
+void cpustart(uvlong);
 extern void cpumain(void);
 
 /* rva23: timecmp.s */

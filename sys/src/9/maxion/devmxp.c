@@ -767,7 +767,7 @@ mxppass(Ctlr *c)
 			}
 		}
 		if(c->pend == nil && (c->pend = qget(c->wq)) != nil)
-			c->pendms = TK2MS(MACHP(0)->ticks);
+			c->pendms = TK2MS(MACHP(bootmachno)->ticks);
 		if(c->pend != nil){
 			if(c->txfree >= recbytes(BLEN(c->pend))){
 				r = mxpsend(c, c->pend);
@@ -779,7 +779,7 @@ mxppass(Ctlr *c)
 					mxpfailed(c, "send", r);
 					break;
 				}
-			}else if(TK2MS(MACHP(0)->ticks) - c->pendms > Txexpire){
+			}else if(TK2MS(MACHP(bootmachno)->ticks) - c->pendms > Txexpire){
 				freeb(c->pend);
 				c->pend = nil;
 				c->txexpired++;
@@ -847,7 +847,7 @@ mxpproc(void *a)
 		if(c->quiesce)
 			mxpfailed(c, "quiesce", mxpquiesce(c));
 		else if(mxppass(c) > 0)
-			c->lastms = TK2MS(MACHP(0)->ticks);
+			c->lastms = TK2MS(MACHP(bootmachno)->ticks);
 		c->polls++;
 		if(c->phase == Pstopped){
 			qunlock(c);
@@ -855,7 +855,7 @@ mxpproc(void *a)
 		}
 		ms = c->idlems;
 		if(c->pend != nil || qlen(c->wq) > 0
-		|| TK2MS(MACHP(0)->ticks) - c->lastms < Activetime)
+		|| TK2MS(MACHP(bootmachno)->ticks) - c->lastms < Activetime)
 			ms = c->activems;
 		qunlock(c);
 		tsleep(&c->r, mxpkicked, c, ms);

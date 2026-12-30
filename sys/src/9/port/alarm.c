@@ -17,7 +17,7 @@ alarmkproc(void*)
 		;
 
 	for(;;){
-		now = MACHP(0)->ticks;
+		now = MACHP(bootmachno)->ticks;
 		qlock(&alarms);
 		for(rp = alarms.head; rp != nil; rp = rp->palarm){
 			if((when = rp->alarm) == 0)
@@ -56,7 +56,7 @@ checkalarms(void)
 
 	p = alarms.head;
 	if(p != nil){
-		now = MACHP(0)->ticks;
+		now = MACHP(bootmachno)->ticks;
 		when = p->alarm;
 		if(when == 0 || (long)(now - when) >= 0)
 			wakeup(&alarmr);
@@ -69,7 +69,7 @@ procalarm(ulong time)
 	Proc **l, *f;
 	ulong when, old;
 
-	when = MACHP(0)->ticks;
+	when = MACHP(bootmachno)->ticks;
 	old = up->alarm;
 	if(old) {
 		old -= when;

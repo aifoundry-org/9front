@@ -136,7 +136,7 @@ todset(vlong t, vlong delta, int n)
 			delta = 0;
 		} else
 			delta /= n;
-		tod.sstart = MACHP(0)->ticks;
+		tod.sstart = MACHP(bootmachno)->ticks;
 		tod.send = tod.sstart + n;
 		tod.delta = delta;
 	}
@@ -185,7 +185,7 @@ todget(vlong *nsecp, vlong *ticksp, vlong *tickshzp, vlong *uptimep)
 	if(nsecp != nil){
 		/* add in correction */
 		if(tod.sstart != tod.send){
-			ulong t = MACHP(0)->ticks;
+			ulong t = MACHP(bootmachno)->ticks;
 			if(t >= tod.send)
 				t = tod.send;
 			tod.off = (vlong)tod.off + (tod.delta*(t - tod.sstart));

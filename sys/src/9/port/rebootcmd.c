@@ -35,11 +35,11 @@ rebootcmd(int argc, char *argv[])
 
 	if(argc == 0){
 		/*
-		 * call exit() from cpu0, so zeroprivatepages()
+		 * call exit() from the boot cpu, so zeroprivatepages()
 		 * has our user process for kmap().
 		 */
-		while(m->machno != 0){
-			procwired(up, 0);
+		while(m->machno != bootmachno){
+			procwired(up, bootmachno);
 			sched();
 		}
 		exit(0);

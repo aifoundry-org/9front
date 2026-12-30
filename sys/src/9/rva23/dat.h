@@ -193,12 +193,12 @@ struct PMMU
  *	machno, bootmachmode - rebootcode
  *	splpc		- splhi, spllo, splx
  *	proc, regsave	- strap, mtrap
- *	online, hartid	- start
+ *	online		- start
  * changes here must be synchronised with byte offsets in riscv64ladd.h.
  */
 struct Mach
 {
-	int	machno;			/* physical id of processor */
+	int	machno;			/* hart id of processor */
 	uintptr	splpc;			/* pc of last caller to splhi */
 	Proc*	proc;			/* current process on this processor */
 	uintptr	regsave[2*5+1];	/* 24 (super mach)×(r2 r3 r4 r6 r9), mach r5 */
@@ -209,7 +209,6 @@ struct Mach
 		uvlong	*stimecmp; /* 112 clint's stimecmp for this hart */
 	};
 	int	online;		/* 120 flag: actually enabled */
-	int	hartid;		/* 124 riscv cpu id; often not machno */
 	Clint	*clint;		/* 128 currently-valid address */
 	uintptr	_consuart;	/* 136 " */
 	uchar	bootmachmode;	/* 144 flag: machine mode at boot time */
@@ -413,7 +412,7 @@ struct Soc {
 				/* when kern addr spc for ram < ram size */
 
 	/* hardware and firmware choices and bugs */
-	uchar	hobbled; /* # puny visible mgmt harts (often only M context) */
+
 	uchar	dwuart;		/* flag: workaround synopsys 8250 */
 	uchar	xscaleuart;	/* flag: workaround xscale uart */
 	uchar	c910;		/* flag; workaround c910 bugs */
@@ -444,13 +443,14 @@ Soc soc;
 #define PAGINGMODE 8
 uvlong pagingmode;
 
-int	bootmachmode; /* flag: machine mode at boot? same on all non-hobbled harts? */
+int	bootmachmode; /* flag: machine mode at boot? same on all harts? */
 uvlong	clintsperµs;	/* needed in delay before m is set */
 uvlong	cpuhz;		/* from kernel config */
 int	early;		/* flag: not ready for traps yet */
 uchar	ether0mac[];
 int	gotipi;
 int	hartcnt;
+uchar	hartenabled[HARTMAX];	/* DT-enabled harts, by hart id */
 uintptr	memtotal;	/* sum of all banks */
 /*
  * SoC support module, listed in the conf as misc soc*;
