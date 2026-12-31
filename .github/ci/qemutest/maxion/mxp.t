@@ -28,7 +28,7 @@ want "maxion: RAM 0x8"
 want "..0x1c0000000"
 want "rtc: host sample 1700000000.000000000"
 # the stop message comes before or after the prompt, but not into a command
-if {[string first "mxp: link stopped" [want "bootargs is"]] < 0} {
+if {[string first "mxp: link stopped" [want "local!device)"]] < 0} {
 	want "mxp: link stopped: attach: fault firmware"
 }
 send "!rc\r"
