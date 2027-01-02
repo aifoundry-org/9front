@@ -4,6 +4,8 @@ TEST=\
 	atomic\
 	date\
 	lock\
+	memmove\
+	memset\
 	pow\
 	runebreak\
 	runenorm\

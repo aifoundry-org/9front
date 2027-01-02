@@ -5,4 +5,8 @@ path=(/$cputype/bin /rc/bin .)
 cd /usr/glenda/src/smoke || exit cd
 mk clean || exit clean
 mk smoke || exit compile
-exec ./smoke
+./smoke || exit smoke
+cd /sys/src/libc/test || exit cd
+mk clean || exit clean
+mk memmove.test || exit memmove
+mk memset.test || exit memset
